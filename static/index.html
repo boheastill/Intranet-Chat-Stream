@@ -1837,6 +1837,9 @@
         // silent spinner or a raw HTML dump.
         const CHUNK_THRESHOLD = 90 * 1024 * 1024;
         const CHUNK_SIZE = 8 * 1024 * 1024;
+        // Retry chunk size after a plain upload dropped at the connection
+        // level: small requests survive flaky mobile/proxied links much better.
+        const RETRY_CHUNK_SIZE = 1 * 1024 * 1024;
 
         function setProgress(pct, note) {
             progressOverlay.style.display = 'block';
@@ -1867,7 +1870,7 @@
             return fetch(url, opts);
         }
 
-        async function sendChunked(file, text, currentDevice) {
+        async function sendChunked(file, text, currentDevice, chunkSize = CHUNK_SIZE) {
             try {
                 setProgress(2, t('chunk_mode'));
                 if (text && text.trim()) {   // piggyback text alongside the file
@@ -1906,7 +1909,7 @@
                             xhr.onload = () => resolve(xhr);
                             xhr.onerror = () => reject(new Error('conn'));
                             xhr.onabort = () => reject(new Error('abort'));
-                            xhr.send(file.slice(offset, offset + CHUNK_SIZE));
+                            xhr.send(file.slice(offset, offset + chunkSize));
                         });
                         if (resp.status === 401 || resp.status === 403) { handleAuthFailure(); resetProgress(); return; }
                         if (resp.status !== 200) {
@@ -1958,8 +1961,7 @@
             const currentDevice = isMobileDevice ? 'mobile' : 'pc';
 
             if (file && file.size > CHUNK_THRESHOLD) {
-                sendChunked(file, text, currentDevice);
-                return;
+                return sendChunked(file, text, currentDevice);
             }
 
             const formData = new FormData();
@@ -1996,25 +1998,41 @@
                 if (msg !== null) alert(msg);
             };
 
-            xhr.onerror = () => {
-                resetProgress();
-                alert(t('net_err'));
-            };
-
-            xhr.onabort = () => resetProgress();
-            window.addEventListener('beforeunload', resetProgress);
-
-            xhr.send(formData);
+            // A connection-level drop (status 0: proxy/VPN/mobile link cut the
+            // request before any response) is not final for files: hand the
+            // file to the resumable chunked path with small chunks, which
+            // retries and resumes from what the server actually received.
+            return new Promise(resolve => {
+                const done = xhr.onload;
+                xhr.onload = () => { done(); resolve(); };
+                xhr.onerror = () => {
+                    resetProgress();
+                    if (file) {
+                        sendChunked(file, text, currentDevice, RETRY_CHUNK_SIZE).then(resolve);
+                        return;
+                    }
+                    alert(t('net_err'));
+                    resolve();
+                };
+                xhr.onabort = () => { resetProgress(); resolve(); };
+                window.addEventListener('beforeunload', resetProgress);
+                xhr.send(formData);
+            });
         }
 
         // File Selection attachment UI changes - Auto Upload Multiple Files
+        // Files go one at a time. Firing every upload at once made N large
+        // requests share one link: on a slow or proxied mobile connection
+        // they all stalled together and each reported a network error, and
+        // the single progress bar was fought over by all of them.
+        let uploadQueue = Promise.resolve();
         fileInput.addEventListener('change', () => {
-            const files = fileInput.files;
-            for (let i = 0; i < files.length; i++) {
-                uploadItem(null, files[i]);
-            }
+            const files = Array.from(fileInput.files);
             // Clear input so same files can be selected again if needed
             fileInput.value = '';
+            for (const f of files) {
+                uploadQueue = uploadQueue.then(() => uploadItem(null, f)).catch(() => {});
+            }
         });
 
         // Submit push message (Text only now, since files auto-upload)

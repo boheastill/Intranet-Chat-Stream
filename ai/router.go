@@ -35,32 +35,46 @@ func TriggerTokens() []string {
 	return tokens
 }
 
-// MatchTrigger returns the token and backend for the trigger that appears
-// earliest in content, and whether any trigger was present. Matching is
-// case-insensitive.
-func MatchTrigger(content string) (token, backend string, ok bool) {
-	lower := strings.ToLower(content)
-	bestPos := -1
-	for _, r := range triggers {
-		if i := strings.Index(lower, r.token); i >= 0 && (bestPos == -1 || i < bestPos) {
-			bestPos, token, backend, ok = i, r.token, r.backend, true
+// lowerASCII lowercases A-Z and nothing else. Unlike strings.ToLower it never
+// changes the length of s, so a position in the result is valid in s as well.
+// (ToLower turns "İ", or any invalid byte, into more bytes than it had; slicing
+// the original at such a position crashed the whole service.)
+func lowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
 		}
 	}
-	return token, backend, ok
+	return string(b)
+}
+
+// findTrigger returns the trigger that appears earliest in content and its
+// position, or -1 if there is none. Matching is case-insensitive.
+func findTrigger(content string) (pos int, found route) {
+	lower := lowerASCII(content)
+	pos = -1
+	for _, r := range triggers {
+		if i := strings.Index(lower, r.token); i >= 0 && (pos == -1 || i < pos) {
+			pos, found = i, r
+		}
+	}
+	return pos, found
+}
+
+// MatchTrigger returns the token and backend for the trigger that appears
+// earliest in content, and whether any trigger was present.
+func MatchTrigger(content string) (token, backend string, ok bool) {
+	pos, r := findTrigger(content)
+	return r.token, r.backend, pos >= 0
 }
 
 // stripTrigger removes the earliest trigger token from content and returns the
 // remaining text, trimmed. If no trigger is present the trimmed content is returned.
 func stripTrigger(content string) string {
-	lower := strings.ToLower(content)
-	bestPos, bestLen := -1, 0
-	for _, r := range triggers {
-		if i := strings.Index(lower, r.token); i >= 0 && (bestPos == -1 || i < bestPos) {
-			bestPos, bestLen = i, len(r.token)
-		}
-	}
-	if bestPos == -1 {
+	pos, r := findTrigger(content)
+	if pos < 0 {
 		return strings.TrimSpace(content)
 	}
-	return strings.TrimSpace(content[:bestPos] + content[bestPos+bestLen:])
+	return strings.TrimSpace(content[:pos] + content[pos+len(r.token):])
 }

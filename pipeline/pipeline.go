@@ -9,10 +9,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"mime/multipart"
 	"net/http"
 	"os"
+	"regexp"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -37,6 +40,9 @@ var (
 	backends  map[string]ai.Backend
 	kb        *knowledge.Store
 	seen      = make(map[string]bool)
+
+	// textMessageRe matches the ID of a typed message, as opposed to a file.
+	textMessageRe = regexp.MustCompile(`^(?:[^/]+/)?\d+_[a-z]+_text\.txt$`)
 )
 
 // Start runs the pipeline loop forever, authenticating to the bus with token.
@@ -109,7 +115,9 @@ func listenSSE() error {
 		if evt.Event != "new_msg" || evt.ID == "" {
 			continue
 		}
-		if strings.Contains(evt.ID, "_ai_") || alreadySeen(evt.ID) {
+		// Only typed messages can call the AI. In a photo the bytes "@mi" turn up
+		// by chance sooner or later, and a file must never be sent to a provider.
+		if !textMessageRe.MatchString(evt.ID) || strings.Contains(evt.ID, "_ai_") || alreadySeen(evt.ID) {
 			continue
 		}
 		markSeen(evt.ID)
@@ -119,6 +127,14 @@ func listenSSE() error {
 }
 
 func handleMessage(id, channel string) {
+	// The AI helper is an extra. Whatever goes wrong in it must not take down
+	// the message bus, which runs in the same process.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[pipeline] %s: panic: %v\n%s", id, r, debug.Stack())
+		}
+	}()
+
 	content := downloadMessage(id)
 	token, _, ok := ai.MatchTrigger(content)
 	if content == "" || !ok {
@@ -176,9 +192,13 @@ func downloadMessage(id string) string {
 		return ""
 	}
 	defer resp.Body.Close()
-	body := make([]byte, 32*1024)
-	n, _ := resp.Body.Read(body)
-	return string(body[:n])
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	// ReadAll, not Read: a single Read stops after the first ~4 KB, so longer
+	// questions used to reach the AI cut off without anyone noticing.
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 32*1024))
+	return strings.ToValidUTF8(string(body), "")
 }
 
 func pushReply(text, device, channel string) {

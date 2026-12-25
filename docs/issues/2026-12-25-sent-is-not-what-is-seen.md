@@ -17,7 +17,7 @@ All three suspects were guilty.
    of the 250 files in the main channel had a Chinese name. A wrong field name,
    a second file, a bad channel and text in the wrong encoding were all answered
    with 201.
-2. **MCP server.** `push_file` could not carry a text, so agents had to send two
+2. **MCP server.** It no longer started: `mcp` 2.x renamed what it imports. Before that, `push_file` could not carry a text, so agents had to send two
    messages. Explanations in error answers were thrown away.
 3. **Documentation.** The answer to a push did not say what had been stored, and
    nothing on the server said how to send.

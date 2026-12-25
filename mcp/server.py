@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.10"
 # dependencies = [
-#   "mcp",
+#   "mcp<2",      # 2.x renamed FastMCP; without the limit this stopped starting one day
 #   "requests"
 # ]
 # ///

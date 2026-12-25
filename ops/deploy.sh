@@ -40,6 +40,7 @@ tar -C "$WORK/out" -czf - ics static |
 echo "[4/4] switch over"
 ssh "$HOST" "cd '$DIR' && COMMIT='$COMMIT' bash -s" <<'REMOTE'
 set -euo pipefail
+trap 'rm -rf .next' EXIT
 port=$(sed -n 's/.*"port": *\([0-9][0-9]*\).*/\1/p' config.json)
 
 # use <folder>: run the version stored there. Renaming a file into place works
@@ -65,7 +66,8 @@ works() {
         curl -fsS -m 5 "http://127.0.0.1:${port:-8666}/" 2>/dev/null | cmp -s - static/index.html || continue
         [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port:-8666}/api/list")" = 401 ] || continue
         sleep 5
-        [ "$(systemctl show -p MainPID --value ics)" = "$pid" ] && return 0
+        [ "$(systemctl show -p MainPID --value ics)" = "$pid" ]
+        return
     done
     return 1
 }
@@ -75,7 +77,6 @@ mkdir .prev
 cp -Rp ics static .prev/
 use .next
 if works; then
-    rm -rf .next
     echo "live: $COMMIT"
     exit 0
 fi

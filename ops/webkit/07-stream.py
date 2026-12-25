@@ -56,7 +56,7 @@ with sync_playwright() as p:
     made = []   # everything this suite pushes, so it can clean up after itself
     for i in range(60):
         made.append(push(token, f"filler {i}\nsecond line"))
-    long_text = "开头 " + "长文" * 6000 + " 结尾"
+    long_text = "开头 " + "长" * 3380 + " https://a.example.com/" + "x" * 300 + " " + "长文" * 3000 + " 结尾"
     report = "【日报】\n" + "\n".join(f"{i}. 第{i}项检查通过" for i in range(1, 41))
     ids = {}
     for name, text in {
@@ -80,6 +80,13 @@ with sync_playwright() as p:
     # Record what is copied. Reading the real clipboard back needs a permission
     # prompt in WebKit, so the write itself is what gets checked.
     ctx.add_init_script("""
+        window.touchy = [];
+        const listen = EventTarget.prototype.addEventListener;
+        EventTarget.prototype.addEventListener = function (type, ...rest) {
+            const ours = !new Error().stack.includes('HitTargetInterceptor');   // Playwright adds its own
+            if (ours && /^(touch|pointer|wheel|mouse)/.test(type)) window.touchy.push(type);
+            return listen.call(this, type, ...rest);
+        };
         window.copied = [];
         navigator.clipboard.writeText = async t => { window.copied.push(t); };
         navigator.clipboard.write = async items => {
@@ -90,7 +97,13 @@ with sync_playwright() as p:
         const realFetch = window.fetch;
         window.fetch = async (...args) => {
             const r = await realFetch(...args);
-            if (String(args[0]).startsWith('/api/list')) window.listCodes.push(r.status);
+            if (String(args[0]).startsWith('/api/list')) {
+                window.listCodes.push(r.status);
+                if (window.slowList) await new Promise((resolve, reject) => {
+                    setTimeout(resolve, 1500);
+                    args[1].signal.addEventListener('abort', () => reject(new DOMException('', 'AbortError')));
+                });
+            }
             return r;
         };
     """)
@@ -137,10 +150,11 @@ with sync_playwright() as p:
     card("code").locator(".bubble-content").tap()
     pg.wait_for_timeout(100)
     ck("dismissing a selection copies nothing", copied() == [])
-    pg.evaluate("() => getSelection().removeAllRanges()")
+    pg.wait_for_timeout(500)
     card("code").locator(".bubble-content").tap()
     pg.wait_for_timeout(100)
     ck("the next tap copies again", copied() == ["验证码 13800138000"])
+    ck("an address cut in half is not a link", card("long").locator("a.link").count() == 0)
     # iOS swallows the first tap on anything whose :hover rule reveals a button.
     hover = pg.evaluate("""() => { const bad = [];
         const walk = (rules, guarded) => { for (const r of rules) {
@@ -148,6 +162,7 @@ with sync_playwright() as p:
             else if (!guarded && /:hover/.test(r.selectorText || '')) bad.push(r.selectorText); } };
         for (const s of document.styleSheets) walk(s.cssRules, false); return bad; }""")
     ck("no :hover rule reaches touch screens", not hover, hover)
+    ck("nothing listens to touches, so scrolling never waits for us", not pg.evaluate("() => window.touchy"), pg.evaluate("() => window.touchy"))
 
     print("\n### C. long messages fold")
     ck("long text starts folded", card("report").locator(".folded").count() == 1)
@@ -221,6 +236,17 @@ with sync_playwright() as p:
     ck("the pill takes you to it", pg.evaluate("() => scrollY") == 0 and
        pg.locator(".message-card").first.inner_text().find("arrived while reading") >= 0)
     ck("and goes away", pg.locator("#pill").is_hidden())
+    pg.evaluate("() => { window.scrollTo(0, 1500); delete window.probe; }")
+    pg.wait_for_timeout(300)
+    before = pg.evaluate(probe)
+    pg.set_input_files("#fileInput", [{"name": "a.txt", "mimeType": "text/plain", "buffer": b"a"},
+                                      {"name": "b.txt", "mimeType": "text/plain", "buffer": b"b"}])
+    pg.wait_for_function("() => /2/.test(document.getElementById('pill').textContent)", timeout=8000)
+    ck("sending files does not move the page either", pg.evaluate(probe) == before, f"{before} -> {pg.evaluate(probe)}")
+    pg.locator("#pill").tap()
+    pg.wait_for_timeout(300)
+    made += pg.evaluate("() => list.filter(m => /^[ab]\\.txt$/.test(m.filename || '')).map(m => m.id)")
+    ck("both files arrived", pg.evaluate("() => list.filter(m => /^[ab]\\.txt$/.test(m.filename || '')).length") == 2)
 
     print("\n### I. pin and delete")
     pg.evaluate("() => window.scrollTo(0, 0)")
@@ -234,13 +260,22 @@ with sync_playwright() as p:
     first.locator("[data-act=pin]").tap()
     pg.wait_for_function("() => !document.querySelector('.message-card.pinned')")
     ck("unpin too", first.locator(".bubble-pinned-tag").count() == 0)
+    victim = pg.locator(".message-card").filter(has_text="arrived while reading")
+    # Worst moment: a list from before the deletion is still on its way.
+    pg.evaluate("""() => { window.slowList = true; window.ghosts = 0; etag = '';
+        new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (/arrived while reading/.test(n.textContent)) window.ghosts++; })))
+            .observe(document.getElementById('timeline'), {childList: true});
+        fetchList(); }""")
+    pg.wait_for_timeout(300)
     pg.once("dialog", lambda d: d.accept())
-    first.locator("[data-act=more]").tap()
-    first.locator("[data-act=delete]").tap()
+    victim.locator("[data-act=more]").tap()
+    victim.locator("[data-act=delete]").tap()
     pg.wait_for_function("() => !document.getElementById('timeline').innerText.includes('arrived while reading')")
     ck("a deleted message is gone", True)
-    pg.wait_for_timeout(3500)
-    ck("and stays gone", "arrived while reading" not in pg.inner_text("#timeline"))
+    pg.evaluate("() => { window.slowList = false; }")
+    pg.wait_for_timeout(5000)
+    ck("and does not come back, not even for a moment", pg.evaluate("() => window.ghosts") == 0 and
+       "arrived while reading" not in pg.inner_text("#timeline"), pg.evaluate("() => window.ghosts"))
 
     print("\n### J. a dropped connection loses nothing")
     pg.route("**/api/push*", lambda r: r.abort())

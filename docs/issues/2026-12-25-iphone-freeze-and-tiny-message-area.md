@@ -27,7 +27,7 @@ On an iPhone SE (2nd generation), with about a thousand messages in the default 
 ## Fix
 
 - The list shows thumbnails (`/api/thumb/{id}`). The original is loaded when a picture is tapped.
-- Cards are created 20 at a time while scrolling, and only cards that changed are touched.
+- Cards are created 10 at a time, three screens ahead, and only cards that changed are touched.
 - An unchanged list is answered with an empty `304`.
 - New messages wait behind a pill while the reader is further down, so nothing moves under the finger.
 - Header and composer are one line each, and the page itself scrolls.

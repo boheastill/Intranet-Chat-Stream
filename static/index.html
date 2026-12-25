@@ -1326,7 +1326,7 @@
         //   4. The list never moves under your finger. While you are reading
         //      further down, news waits behind the pill at the top.
         const POLL_MS = 3000;
-        const PAGE = 20;
+        const PAGE = 10;          // small steps: laying out 20 cards at once could drop a frame
 
         let list = [];            // what the page shows, newest first
         let waiting = null;       // a newer list, held back while you are reading
@@ -1366,7 +1366,8 @@
             token = '';
             clearInterval(pollingInterval);
             pollingInterval = null;
-            clearStream();      // signed out means the messages are gone from the page too
+            abortFetch();       // signed out means the messages are gone from the page,
+            clearStream();      // including those that are still on their way
             tokenField.value = '';
             passwordField.value = '';
             tokenField.style.borderColor = 'var(--danger-color)';
@@ -1406,6 +1407,7 @@
                 const headers = { 'X-Auth-Token': token };
                 if (etag) headers['If-None-Match'] = etag;
                 const response = await fetch(apiUrl('/api/list'), { headers, cache: 'no-store', signal: ctl.signal });
+                clearTimeout(timer);    // it answers; a slow link may take its time with the rest
                 if (response.status === 401 || response.status === 403) {
                     handleAuthFailure();
                     return;
@@ -1465,9 +1467,11 @@
             updatePill();
         }
 
-        // After sending: show the result, wherever the page was scrolled to.
-        async function showLatest() {
+        // After sending a text: show it, wherever the page was scrolled to. Files
+        // can take a while, and you may be reading by then: those use the pill.
+        async function afterSending(text) {
             await fetchList();
+            if (!text) return;
             commit();
             window.scrollTo(0, 0);
         }
@@ -1549,7 +1553,7 @@
         const endMark = document.getElementById('endMark');
         const endObserver = new IntersectionObserver(
             entries => { if (entries.some(e => e.isIntersecting)) grow(); },
-            { rootMargin: '1500px 0px' });
+            { rootMargin: '300% 0px' });     // three screens ahead
         const idle = window.requestIdleCallback || (f => setTimeout(f, 200));
         const hasMouse = matchMedia('(hover: hover) and (pointer: fine)').matches;
         function watchEnd() {
@@ -1627,7 +1631,11 @@
         function textBubble(m) {
             const bubble = el('div', 'bubble-content is-text');
             let text = m.content || '';
-            if (m.truncated) text = text.replace(/\n\.\.\. \[truncated[^\n]*$/, '') + '\n\n… ' + t('cut_note');
+            if (m.truncated) {
+                text = text.replace(/\n\.\.\. \[truncated[^\n]*$/, '')
+                    .replace(/(https?:\/\/|www\.)[^\s\u0080-\uffff]*$/i, '')    // half an address leads nowhere
+                    + '\n\n… ' + t('cut_note');
+            }
             addLinked(bubble, text);
             const only = bubble.firstElementChild;
             if (only && only.textContent === text.trim()) {
@@ -1707,8 +1715,6 @@
         // ---- What a tap does ---------------------------------------------------
         // One listener for the whole list. On a link: go there. On a picture: see
         // it. On a text: copy it. Every tap has exactly one, visible result.
-        let hadSelection = false;
-        timeline.addEventListener('pointerdown', () => { hadSelection = !window.getSelection().isCollapsed; });
         timeline.addEventListener('click', e => {
             const card = e.target.closest('.message-card');
             if (!card) return;
@@ -1727,10 +1733,19 @@
             }
             if (e.target.closest('a')) return;
             if (e.target.closest('.image-preview')) { showLightbox(m); return; }
-            // Whoever selects part of a text by hand wants that part. Neither the
-            // selecting nor the tap that dismisses it may replace it with all of it.
-            if (e.target.closest('.is-text') && !hadSelection && window.getSelection().isCollapsed) copyMessage(card);
+            if (e.target.closest('.is-text') && !handSelecting()) copyMessage(card);
         });
+
+        // Whoever selects part of a text by hand wants that part. Neither the
+        // selecting nor the tap that dismisses it may replace it with all of it.
+        // (No pointer or touch listeners here: on iOS those can hold up scrolling.)
+        let selecting = false, dismissedAt = -1000;
+        const isSelecting = () => !window.getSelection().isCollapsed;
+        document.addEventListener('selectionchange', () => {
+            if (selecting && !isSelecting()) dismissedAt = performance.now();
+            selecting = isSelecting();
+        });
+        const handSelecting = () => selecting || isSelecting() || performance.now() - dismissedAt < 400;
 
         function toggleFold(card, button) {
             const folded = card.querySelector('.bubble-content').classList.toggle('folded');
@@ -1816,6 +1831,7 @@
                 toast(`${t('action_fail')} (${err.message})`, true);
                 return;
             }
+            abortFetch();       // a list that is on its way may be from before this change
             const key = keyOf(m);
             for (const messages of [list, waiting]) {
                 const i = messages ? messages.findIndex(x => keyOf(x) === key) : -1;
@@ -1947,7 +1963,7 @@
                 }
 
                 resetProgress();
-                showLatest();
+                afterSending(text);
             } catch (err) {
                 resetProgress();
                 alert(t('net_err') + ' (' + (err && err.message ? err.message : 'unknown') + ')');
@@ -1995,7 +2011,7 @@
                 resetProgress();
 
                 if (xhr.status === 201) {
-                    showLatest();
+                    afterSending(text);
                     return;
                 }
                 giveBack(text);

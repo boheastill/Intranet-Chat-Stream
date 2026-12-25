@@ -187,7 +187,8 @@ with sync_playwright() as p:
     ctx.route("https://github.com/**", lambda r: r.fulfill(status=200, body="ok"))
     with ctx.expect_page() as popup:
         card("only").locator(".bubble-content").tap(position={"x": 8, "y": 8})
-    ck("a link-only message opens wherever you tap it", popup.value.url.startswith("https://github.com/"), popup.value.url)
+    popup.value.wait_for_url("https://github.com/**", timeout=5000)
+    ck("a link-only message opens wherever you tap it", True)
     popup.value.close()
     ck("following a link does not copy", copied() == [])
     card("only").locator("[data-act=copy]").tap()

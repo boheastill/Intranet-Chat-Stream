@@ -820,6 +820,15 @@
         // The page shows the main channel. Channels are for programs; ?channel=name
         // in the address shows one of them.
         const currentChannel = new URLSearchParams(window.location.search).get('channel') || '';
+        if (currentChannel) {       // the logo becomes the way back
+            const logo = document.querySelector('.logo-icon'), back = document.createElement('a');
+            back.className = 'header-btn';
+            back.href = window.location.pathname;
+            back.setAttribute('aria-label', 'ICS');
+            back.style.textDecoration = 'none';
+            logo.replaceWith(back);
+            back.append(logo);
+        }
 
         // ---- i18n ----
         const I18N = {

@@ -19,41 +19,104 @@ import (
 )
 
 // handleList lists all messages in chronological order (newest first) and returns storage capacity headers.
+// maxWait stays below the 100 s after which Cloudflare gives up on an answer.
+const maxWait = 60 * time.Second
+
+// handleList answers with the messages of a channel, newest first.
+//
+//	limit=N   only the newest N
+//	after=ID  only what came after that message (it may be deleted by now)
+//	wait=S    nothing there yet? Answer as soon as there is, or [] after S seconds
+//
+// after + wait is how one program waits for the answer of another.
 func handleList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	channel, targetDir, err := channelDir(r.URL.Query().Get("channel"))
+	q := r.URL.Query()
+	channel, targetDir, err := channelDir(q.Get("channel"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
-	entries, err := os.ReadDir(targetDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			w.Header().Set("X-Quota-Used", "0")
-			w.Header().Set("X-Quota-Limit", strconv.FormatInt(maxDirSize, 10))
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode([]Message{})
+	limit, wait := 0, 0
+	if v := q.Get("limit"); v != "" {
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 {
+			http.Error(w, "limit must be a number from 1", http.StatusBadRequest)
 			return
 		}
-		http.Error(w, "Failed to read storage directory", http.StatusInternalServerError)
+	}
+	if v := q.Get("wait"); v != "" {
+		if wait, err = strconv.Atoi(v); err != nil || wait < 0 {
+			http.Error(w, "wait must be a number of seconds", http.StatusBadRequest)
+			return
+		}
+	}
+	after := q.Get("after")
+	if after != "" && getTimestampFromID(after) == 0 {
+		http.Error(w, "after must be the id of a message", http.StatusBadRequest)
 		return
 	}
 
-	// Calculate total global size
-	var totalSize int64
-	filepath.Walk(filesDir, func(path string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() {
-			totalSize += info.Size()
+	// Listen before looking, or a message could slip in between.
+	client := &SSEClient{Channel: channel, Message: make(chan string, 1)}
+	if wait > 0 {
+		broadcaster.Register(client)
+		defer broadcaster.Unregister(client)
+	}
+	timeout := time.After(min(time.Duration(wait)*time.Second, maxWait))
+	for {
+		messages, err := readChannel(channel, targetDir)
+		if err != nil {
+			http.Error(w, "Failed to read storage directory", http.StatusInternalServerError)
+			return
 		}
-		return nil
-	})
+		if after != "" {
+			n := 0
+			for n < len(messages) && newerThan(messages[n].ID, after) {
+				n++
+			}
+			messages = messages[:n]
+		}
+		if limit > 0 {
+			messages = messages[:min(limit, len(messages))]
+		}
+		if len(messages) > 0 || wait == 0 {
+			writeList(w, r, messages)
+			return
+		}
+		select {
+		case <-client.Message:
+		case <-timeout:
+			writeList(w, r, messages)
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
 
+// newerThan is the order of the stream. Same second: any fixed order will do, as
+// long as it ignores the pin. Without this, pinning a message made it swap places
+// with its neighbour.
+func newerThan(a, b string) bool {
+	if x, y := getTimestampFromID(a), getTimestampFromID(b); x != y {
+		return x > y
+	}
+	return unpinnedID(a) > unpinnedID(b)
+}
+
+// readChannel returns all messages of a channel, newest first.
+func readChannel(channel, targetDir string) ([]Message, error) {
 	messages := make([]Message, 0)
+	entries, err := os.ReadDir(targetDir)
+	if os.IsNotExist(err) {
+		return messages, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -68,30 +131,19 @@ func handleList(w http.ResponseWriter, r *http.Request) {
 		}
 		messages = append(messages, *msg)
 	}
+	sort.Slice(messages, func(i, j int) bool { return newerThan(messages[i].ID, messages[j].ID) })
+	return messages, nil
+}
 
-	// Sort chronologically (newest timestamp first)
-	sort.Slice(messages, func(i, j int) bool {
-		// Extract numeric timestamp from ID to sort securely
-		a, b := getTimestampFromID(messages[i].ID), getTimestampFromID(messages[j].ID)
-		if a != b {
-			return a > b
+func writeList(w http.ResponseWriter, r *http.Request, messages []Message) {
+	// Calculate total global size
+	var totalSize int64
+	filepath.Walk(filesDir, func(path string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			totalSize += info.Size()
 		}
-		// Same second: any fixed order will do, as long as it ignores the pin.
-		// Without this, pinning a message made it swap places with its neighbour.
-		return unpinnedID(messages[i].ID) > unpinnedID(messages[j].ID)
+		return nil
 	})
-
-	// ?limit=N: a program that wants the latest few should not have to read
-	// (or, if it is an AI, pay for) a thousand.
-	if v := r.URL.Query().Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			http.Error(w, "limit must be a number from 1", http.StatusBadRequest)
-			return
-		}
-		messages = messages[:min(n, len(messages))]
-	}
-
 	w.Header().Set("X-Quota-Used", strconv.FormatInt(totalSize, 10))
 	w.Header().Set("X-Quota-Limit", strconv.FormatInt(maxDirSize, 10))
 

@@ -67,7 +67,7 @@ def push_file(file_path: str, text: str = "", name: str = "", channel: str = "")
 
 
 @mcp.tool()
-def list_messages(limit: int = 30, channel: str = "") -> List[Dict[str, Any]]:
+def list_messages(limit: int = 30, channel: str = "", after: str = "", wait: int = 0) -> List[Dict[str, Any]]:
     """
     List messages, newest first. Times are UTC. A file has "filename", and
     "content" if a text came with it. "The photo I just sent" is the newest one with
@@ -76,8 +76,11 @@ def list_messages(limit: int = 30, channel: str = "") -> List[Dict[str, Any]]:
     Args:
         limit: How many to return.
         channel: Empty for the main channel.
+        after: Only what came after the message with this "id".
+        wait: If there is nothing yet, wait up to this many seconds (at most 60) for it.
     """
-    return call("GET", "/api/list", params={"channel": channel, "limit": limit}).json()
+    params = {"channel": channel, "limit": limit, "after": after, "wait": wait}
+    return call("GET", "/api/list", params=params, timeout=wait + 30).json()
 
 
 @mcp.tool()

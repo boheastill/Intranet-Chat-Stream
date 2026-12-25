@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type part struct{ field, filename, content string }
@@ -258,5 +259,61 @@ func TestFilesAreNeverForSharedCaches(t *testing.T) {
 	handleDownload(w, httptest.NewRequest("GET", "/api/download/"+a.ID, nil))
 	if cc := w.Header().Get("Cache-Control"); !strings.HasPrefix(cc, "private") {
 		t.Errorf("Cache-Control %q", cc)
+	}
+}
+
+// One program waits for the answer of another.
+func TestWaitForTheNextMessage(t *testing.T) {
+	listStore(t)
+	say := func(channel, text string) string {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/push", strings.NewReader(`{"device":"ai","channel":"`+channel+`","text":"`+text+`"}`))
+		r.Header.Set("Content-Type", "application/json")
+		handlePush(w, r)
+		var a struct{ ID string }
+		if json.Unmarshal(w.Body.Bytes(), &a); a.ID == "" {
+			t.Fatal(w.Code, w.Body)
+		}
+		return a.ID
+	}
+	first := say("line", "question")
+	if m := listed(t, "line&after="+first); len(m) != 0 {
+		t.Fatalf("nothing came after it yet: %+v", m)
+	}
+
+	got := make(chan []Message, 1)
+	begin := time.Now()
+	go func() { got <- listed(t, "line&wait=20&after="+first) }()
+	time.Sleep(100 * time.Millisecond)
+	say("other", "not for this line")
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case m := <-got:
+		t.Fatalf("another channel must not end the wait: %+v", m)
+	default:
+	}
+	second := say("line", "answer")
+	if m := <-got; len(m) != 1 || m[0].Content != "answer" || m[0].ID != second {
+		t.Fatalf("got %+v", m)
+	}
+	if d := time.Since(begin); d > 5*time.Second {
+		t.Errorf("the answer must arrive at once, took %s", d)
+	}
+
+	// It was already there: no waiting. The first one deleted: still works.
+	os.Remove(filepath.Join(filesDir, first))
+	if m := listed(t, "line&wait=20&after="+first); len(m) != 1 {
+		t.Errorf("got %+v", m)
+	}
+	begin = time.Now()
+	if m := listed(t, "line&wait=1&after="+second); len(m) != 0 || time.Since(begin) < 900*time.Millisecond {
+		t.Errorf("nobody answered: [] after a second, got %+v after %s", m, time.Since(begin))
+	}
+	for _, bad := range []string{"&wait=x", "&wait=-1", "&after=banana", "&limit=0"} {
+		w := httptest.NewRecorder()
+		handleList(w, httptest.NewRequest("GET", "/api/list?channel=line"+bad, nil))
+		if w.Code != 400 {
+			t.Errorf("%s: want 400, got %d", bad, w.Code)
+		}
 	}
 }

@@ -11,7 +11,7 @@ Base URL: `https://flow.bohea.us`(Cloudflare Tunnel → 服务器 `127.0.0.1:866
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | GET | `/api/channels` | 列出已有 channel(命名空间),返回 JSON 数组,含 `""` 默认 |
-| GET | `/api/list` | 列出消息(可选 `?channel=X`、`?limit=N` 只要最新 N 条) |
+| GET | `/api/list` | 列出消息(可选 `?channel=X`、`?limit=N` 只要最新 N 条、`?after=ID` 只要这条之后的、`&wait=秒` 还没有就等,最多 60 秒,一来就返回) |
 | POST | `/api/push` | 发一条消息:文字,或文件+说明(见第 3 节) |
 | POST | `/api/push/chunk/init` | 分片上传:建会话(JSON: filename/size/text/device/channel) |
 | GET | `/api/push/chunk/status?id=` | 分片上传:查已收字节数(断点续传) |
@@ -102,7 +102,7 @@ data: {"event":"new_msg","channel":"<channel>","id":"<id>"}
 
 ## 8. 通道
 
-网页只显示主时间线,**没有通道菜单**:发到其他通道的消息用户看不到(除非地址里写 `?channel=名字`)。给人看的一律发主时间线;通道只给程序之间用。
+网页只显示主时间线,**没有通道菜单**:发到其他通道的消息用户看不到(除非地址里写 `?channel=名字`)。给人看的一律发主时间线;通道只给程序之间用,例如两个 AI 就一件事对话的专线,见 `cli/ics-line.mjs`。
 
 ## 9. 注意
 

@@ -92,6 +92,7 @@ What has to stay true:
 - **Simple.** One Go binary, files instead of a database, one HTML page without a framework and without requests to third parties. Prefer removing something to adding an option.
 - **What is sent is what is seen.** A push arrives as it was meant, as one message, or it is refused in words. Never accept something and store it differently. `bus/push_test.go` lists the ways senders get it wrong.
 - **One stream.** People read the main channel and search it; there is no channel menu. Channels are for programs, and nobody sees what is sent there: an alert belongs in the main channel.
+- **A line** is a channel on which AIs of any vendor and machine talk about one matter (`cli/ics-line.mjs`, `static/help.txt`). The server only knows `after` and `wait`. Who talks, about what, and how a sleeping session is woken stays outside: no roles, tasks or states in ICS.
 - **UTC inside, Beijing time on the page.** Stored and API times end in `Z`; only `static/index.html` converts.
 - **Predictable.** Every tap has exactly one visible result. Nothing moves while the user reads. Nothing changed means nothing is sent and nothing is redrawn. Failures say so and lose nothing.
 - **An iPhone SE (375 px wide) is the reference device.** If it is smooth and roomy there, it is everywhere.

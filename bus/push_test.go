@@ -217,6 +217,12 @@ func TestListKeepsTheOrderOfArrival(t *testing.T) {
 	if got != "4321" {
 		t.Errorf("newest first: got %s", got)
 	}
+	if m := listed(t, "&limit=2"); len(m) != 2 || m[0].Content != "4" {
+		t.Errorf("limit=2 must give the newest two: %+v", m)
+	}
+	if m := listed(t, "&limit=99"); len(m) != 4 {
+		t.Errorf("limit=99 of 4: got %d", len(m))
+	}
 }
 
 func TestTimesAreUTC(t *testing.T) {

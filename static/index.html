@@ -105,23 +105,22 @@
             white-space: nowrap;
         }
 
-        .channel-selector {
+        .search {
+            flex: 1 1 auto;
             min-width: 0;
-            height: 44px;
-            /* Own arrow instead of the native one: Safari ignores the height of a
-               native select, which left a 21px strip to aim at. */
+            height: 36px;
             -webkit-appearance: none;
             appearance: none;
-            padding: 0 1.4rem 0 0.25rem;
-            background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%236b6f78' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E") no-repeat right 0.35rem center / 12px;
-            border: none;
-            /* >= 16px or iOS zooms the page when the picker opens */
-            font-size: 1rem;
-            font-weight: 600;
+            padding: 0 0.6rem;
+            background: var(--bg-color);
+            border: 1px solid transparent;
+            border-radius: 0.6rem;
             color: var(--text-primary);
-            outline-offset: -4px;
-            cursor: pointer;
+            font: inherit;
+            font-size: 1rem;          /* below 16px iOS zooms the page */
+            outline: none;
         }
+        .search:focus { background: var(--surface-card); border-color: var(--border-hover); }
 
         .status-section {
             margin-left: auto;
@@ -570,7 +569,7 @@
 
             header { position: sticky; top: 0; z-index: 60; }
             .logo-title { display: block; }
-            .channel-selector { margin-left: 0.5rem; font-size: 1rem; font-weight: 500; }
+            .search { flex: 0 1 24rem; margin-left: 1rem; }
             .status-section #statusText { display: block; }
 
             .container { flex-direction: row; gap: 1.5rem; }
@@ -653,57 +652,7 @@
     <header>
         <div class="logo-icon" aria-hidden="true">C</div>
         <h1 class="logo-title">Intranet Chat Stream</h1>
-        <select id="channelSelect" class="channel-selector" aria-label="Channel">
-            <option value="" data-i18n="ch_main">General (default)</option>
-        </select>
-        <script>
-        // channel 下拉框：从 /api/channels 热同步（30s / 回到前台时），新增 channel 自动出现
-        // /api/channels 受 token 保护，必须带 X-Auth-Token，否则永远 401（旧版就是漏了它，
-        // 所以下拉框永远只有 "General"）。
-        (function () {
-            const sel = document.getElementById('channelSelect');
-            const seen = new Set(Array.from(sel.options).map(o => o.value));
-            const authToken = () => { try { return localStorage.getItem('ics_token') || ''; } catch (e) { return ''; } };
-
-            // Channels written by automation (pipelines, log shippers, scrapers)
-            // are not places you chat in. Listing them turned a 2-item menu into a
-            // wall of names you never chose, so they are hidden unless you are
-            // already viewing one (then it must stay selectable).
-            const HIDDEN = new Set(['ops', 'syslog', 'radar', 'gov', 'voice', 'voice-asr',
-                                    'win-setup', 'hot-test', 'research', 'tech', 'video',
-                                    'test', 'default']);
-
-            function refetch() {
-                const tk = authToken();
-                if (!tk) return Promise.resolve(); // 未登录：静默跳过，登录后由 startService 触发
-                return fetch('/api/channels', { headers: { 'X-Auth-Token': tk } })
-                    .then(r => (r.ok ? r.json() : []))
-                    .then(cs => {
-                        const current = new URLSearchParams(window.location.search).get('channel') || '';
-                        (cs || []).forEach(c => {
-                            if (!c) return;                       // 空字符串就是默认频道，已有选项
-                            if (HIDDEN.has(c) && c !== current) return;
-                            if (seen.has(c)) return;
-                            seen.add(c);
-                            const o = document.createElement('option');
-                            o.value = c;
-                            o.textContent = c;
-                            sel.appendChild(o);
-                        });
-                        // 保证 URL 里的 channel 在选项就绪后能被选中
-                        if (current && seen.has(current)) sel.value = current;
-                    })
-                    .catch(() => {});
-            }
-
-            // 暴露给登录成功后的 startService() 调用
-            window.icsRefreshChannels = refetch;
-
-            refetch();
-            setInterval(() => { if (!document.hidden) refetch(); }, 30000);
-            document.addEventListener('visibilitychange', () => { if (!document.hidden) refetch(); });
-        })();
-        </script>
+        <input type="search" id="search" class="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search" data-i18n-aria="search">
         <div class="status-section" id="status">
             <div class="status-dot"></div>
             <span id="statusText"></span>
@@ -811,6 +760,7 @@
         const timeline = document.getElementById('timeline');
         const pushForm = document.getElementById('pushForm');
         const textInput = document.getElementById('textInput');
+        const searchBox = document.getElementById('search');
         const fileInput = document.getElementById('fileInput');
         const progressOverlay = document.getElementById('progressOverlay');
         const progressBar = document.getElementById('progressBar');
@@ -867,24 +817,14 @@
         let loginKey = ''; // Holds URL parameter key for emergency login gateway
         // Diagnostic scaffolding (probe buttons, client log, UA dump) is opt-in.
         const DEBUG = new URLSearchParams(window.location.search).get('debug') === '1';
-        let currentChannel = new URLSearchParams(window.location.search).get('channel') || '';
-
-        // Init Channel UI
-        document.getElementById('channelSelect').value = currentChannel;
-        document.getElementById('channelSelect').addEventListener('change', (e) => {
-            const url = new URL(window.location.href);
-            if (e.target.value) {
-                url.searchParams.set('channel', e.target.value);
-            } else {
-                url.searchParams.delete('channel');
-            }
-            window.location.href = url.toString();
-        });
+        // The page shows the main channel. Channels are for programs; ?channel=name
+        // in the address shows one of them.
+        const currentChannel = new URLSearchParams(window.location.search).get('channel') || '';
 
         // ---- i18n ----
         const I18N = {
             en: {
-                ch_main: 'General (default)', ch_work: 'Client work', ch_syslog: 'System logs', ch_lab: 'Code lab',
+                search: 'Search', no_match: 'Nothing found.',
                 syncing: 'Syncing...', logout_title: 'Sign out',
                 empty: 'No messages yet. Paste text or drop a file to start.',
                 drop_title: 'Release to upload', drop_sub: 'Drop here to send',
@@ -920,7 +860,7 @@
                 chunk_mode: 'Large file: chunked upload engaged', confirm_logout: 'Sign out of this session?'
             },
             zh: {
-                ch_main: '主频道(默认)', ch_work: '接单频道', ch_syslog: '系统运行日志', ch_lab: '代码实验(Lab)',
+                search: '搜索', no_match: '没有找到。',
                 syncing: '正在同步...', logout_title: '退出登录',
                 empty: '暂无消息流。您可以粘贴剪贴板文字或拖入文件开始。',
                 drop_title: '松开以上传文件', drop_sub: '拖放至此安全投递',
@@ -967,6 +907,7 @@
             document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
             document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
             document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+            searchBox.placeholder = t('search') + (currentChannel && ' · ' + currentChannel);
             textInput.placeholder = t(matchMedia('(pointer: coarse)').matches ? 'input_ph_touch' : 'input_ph');
             const lt = document.getElementById('langToggle');
             if (lt) lt.textContent = (LANG === 'zh') ? 'EN' : '中';
@@ -1378,8 +1319,6 @@
         const keyOf = m => m.id.replace(/(^|\/)pinned_(?=[^\/]*$)/, '$1');
 
         function startService() {
-            // Channels were skipped while logged out — load them now that we hold a token.
-            window.icsRefreshChannels();
             fetchList();
             clearInterval(pollingInterval);
             pollingInterval = setInterval(() => { if (!document.hidden) fetchList(); }, POLL_MS);
@@ -1388,7 +1327,7 @@
         function clearStream() {
             list = [];
             waiting = null;
-            limit = PAGE;
+            clearSearch();
             etag = '';
             failures = 0;
             cards.clear();
@@ -1508,6 +1447,7 @@
         async function afterSending(text) {
             await fetchList();
             if (!text) return;
+            endSearch();
             commit();
             window.scrollTo(0, 0);
         }
@@ -1526,6 +1466,7 @@
         pill.onclick = () => {
             if (isOffline()) { abortFetch(); fetchList(); return; }
             window.scrollTo(0, 0);
+            endSearch();        // the news may not match it
             commit();
         };
         window.addEventListener('scroll', () => { if (waiting && atTop()) commit(); }, { passive: true });
@@ -1538,17 +1479,52 @@
             fetchList();
         });
 
-        // Make the cards match list.slice(0, limit), touching only what differs.
+        // Search looks through every message, not just those on the page: all words
+        // must occur in its text or filename, in any order.
+        let query = '';
+        const matching = () => {
+            const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+            if (!words.length) return list;
+            return list.filter(m => {
+                const text = `${m.filename || ''}\n${m.content || ''}`.toLowerCase();
+                return words.every(w => text.includes(w));
+            });
+        };
+        function clearSearch() {
+            query = searchBox.value = '';
+            limit = PAGE;
+        }
+        function endSearch() {
+            if (!query) return;
+            clearSearch();
+            render();
+        }
+        function search() {
+            if (searchBox.value.trim() === query) return;
+            query = searchBox.value.trim();
+            limit = PAGE;
+            render();
+            window.scrollTo(0, 0);
+        }
+        // Half-typed pinyin is not a search yet.
+        searchBox.addEventListener('input', e => { if (!e.isComposing) search(); });
+        searchBox.addEventListener('compositionend', search);
+        searchBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) searchBox.blur(); });
+
+        // Make the cards match the first `limit` messages, touching only what differs.
+        let total = 0;            // how many there are to show
         function render() {
-            if (!list.length) {
+            const found = matching();
+            total = found.length;
+            if (!total) {
                 cards.clear();
                 timeline.innerHTML = '<p class="empty-state"></p>';
-                timeline.firstChild.textContent = t('empty');
+                timeline.firstChild.textContent = t(query ? 'no_match' : 'empty');
                 return;
             }
             if (!cards.size) timeline.textContent = '';
 
-            const shown = list.slice(0, limit);
+            const shown = found.slice(0, limit);
             const keep = new Set(shown.map(keyOf));
             for (const [key, card] of cards) {
                 if (!keep.has(key)) { card.remove(); cards.delete(key); }
@@ -1579,7 +1555,7 @@
         }
 
         function grow() {
-            if (limit >= list.length) return;
+            if (limit >= total) return;
             limit += PAGE;
             render();
         }
@@ -1594,7 +1570,7 @@
         const hasMouse = matchMedia('(hover: hover) and (pointer: fine)').matches;
         function watchEnd() {
             endObserver.unobserve(endMark);
-            if (limit >= list.length) return;
+            if (limit >= total) return;
             // A computer loads the rest while idle, so Ctrl+F searches everything.
             if (hasMouse) idle(grow); else endObserver.observe(endMark);
         }

@@ -88,10 +88,6 @@ def run(p, url, label):
     page.wait_for_timeout(800)
     check("login modal closed after login", not page.locator("#loginModal").is_visible())
 
-    # channel dropdown populated (needs auth token)
-    opts = page.evaluate("() => Array.from(document.querySelectorAll('#channelSelect option')).map(o=>o.value)")
-    check("channel dropdown has the default option", "" in opts, opts)
-
     page.screenshot(path=f"/tmp/ics-v12-{label}.png", full_page=False)
     browser.close()
 

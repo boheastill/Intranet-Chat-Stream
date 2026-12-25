@@ -46,7 +46,7 @@ Auth: every request needs header `X-Auth-Token: <TOKEN>`. Base URL below assumes
 
 | Action | Call |
 |---|---|
-| Read the stream (newest first) | `GET /api/list` |
+| Read the stream (newest first) | `GET /api/list?limit=20` |
 | Real-time updates | `GET /api/stream` (SSE) — prefer this over polling; if you must poll, ≥ 10 s interval |
 | Say something | `POST /api/push` multipart or JSON: `text`, `device=ai` |
 | Send a file | `POST /api/push` multipart: `file=@path`, `text` (its caption), `device=ai` |
@@ -83,7 +83,7 @@ Client config (Claude Desktop / any MCP client):
 }
 ```
 
-Exposed tools: `list_messages`, `read_message`, `push_message`, `push_file`, `manage_message`.
+Exposed tools: `push_message`, `push_file`, `list_messages`, `read_message`, `save_file`, `manage_message`.
 
 ## Mission D — Work on ICS itself
 
@@ -91,6 +91,7 @@ What has to stay true:
 
 - **Simple.** One Go binary, files instead of a database, one HTML page without a framework and without requests to third parties. Prefer removing something to adding an option.
 - **What is sent is what is seen.** A push arrives as it was meant, as one message, or it is refused in words. Never accept something and store it differently. `bus/push_test.go` lists the ways senders get it wrong.
+- **One stream.** People read the main channel and search it; there is no channel menu. Channels are for programs, and nobody sees what is sent there: an alert belongs in the main channel.
 - **UTC inside, Beijing time on the page.** Stored and API times end in `Z`; only `static/index.html` converts.
 - **Predictable.** Every tap has exactly one visible result. Nothing moves while the user reads. Nothing changed means nothing is sent and nothing is redrawn. Failures say so and lose nothing.
 - **An iPhone SE (375 px wide) is the reference device.** If it is smooth and roomy there, it is everywhere.

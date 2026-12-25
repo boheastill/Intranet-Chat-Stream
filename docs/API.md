@@ -11,7 +11,7 @@ Base URL: `https://flow.bohea.us`(Cloudflare Tunnel → 服务器 `127.0.0.1:866
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | GET | `/api/channels` | 列出已有 channel(命名空间),返回 JSON 数组,含 `""` 默认 |
-| GET | `/api/list` | 列出消息(可选 `?channel=X`) |
+| GET | `/api/list` | 列出消息(可选 `?channel=X`、`?limit=N` 只要最新 N 条) |
 | POST | `/api/push` | 发一条消息:文字,或文件+说明(见第 3 节) |
 | POST | `/api/push/chunk/init` | 分片上传:建会话(JSON: filename/size/text/device/channel) |
 | GET | `/api/push/chunk/status?id=` | 分片上传:查已收字节数(断点续传) |
@@ -100,12 +100,9 @@ GET /api/stream?channel=X(可选)
 data: {"event":"new_msg","channel":"<channel>","id":"<id>"}
 ```
 
-## 8. 现用通道
+## 8. 通道
 
-| channel | 用途 |
-|---------|------|
-| (无) | 主时间线,人机消息 |
-| `syslog` | 系统/网络监控日志(sing-box 看门狗推送,device=pc) |
+网页只显示主时间线,**没有通道菜单**:发到其他通道的消息用户看不到(除非地址里写 `?channel=名字`)。给人看的一律发主时间线;通道只给程序之间用。
 
 ## 9. 注意
 

@@ -81,6 +81,17 @@ func handleList(w http.ResponseWriter, r *http.Request) {
 		return unpinnedID(messages[i].ID) > unpinnedID(messages[j].ID)
 	})
 
+	// ?limit=N: a program that wants the latest few should not have to read
+	// (or, if it is an AI, pay for) a thousand.
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			http.Error(w, "limit must be a number from 1", http.StatusBadRequest)
+			return
+		}
+		messages = messages[:min(n, len(messages))]
+	}
+
 	w.Header().Set("X-Quota-Used", strconv.FormatInt(totalSize, 10))
 	w.Header().Set("X-Quota-Limit", strconv.FormatInt(maxDirSize, 10))
 

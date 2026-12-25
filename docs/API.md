@@ -1,7 +1,7 @@
 # ICS API — 外部系统对接契约
 
 > 面向自动化/外部工具对接(如 PC 上的看门狗脚本推送系统通知)。
-> 面向 AI 的开发指引见 AGENTS.md;部署/架构见 README.md 与 ARCHITECTURE_DDD.md。
+> 面向 AI 的开发指引见 AGENTS.md;部署/架构见 README.md。
 > 2026-08-15 依据 `bus/` 源码与 `ics-mcp-server/server.py` 实测整理。
 
 ## 1. 端点总览

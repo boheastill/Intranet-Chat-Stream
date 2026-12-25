@@ -8,6 +8,8 @@ Pins the behaviour that makes ICS usable there:
   - pictures come as thumbnails; originals are never fetched by the list
   - an unchanged list costs an empty 304, and nothing is redrawn
   - the list never moves while you read; news waits behind the pill
+
+Runs only against an empty instance; it refuses to touch a stream in use.
 """
 import json
 import os
@@ -53,6 +55,10 @@ def png(w, h):
 
 with sync_playwright() as p:
     token = api("/api/login", body=json.dumps({"password": PW, "key": KEY}).encode())["token"]
+    if api("/api/list", token):
+        # It fills the stream with dozens of messages. Never do that to a real one.
+        print("SKIPPED: this suite needs an empty instance, and this one has messages in it")
+        sys.exit(0)
     made = []   # everything this suite pushes, so it can clean up after itself
     for i in range(60):
         made.append(push(token, f"filler {i}\nsecond line"))

@@ -1,6 +1,6 @@
 # Multi-file upload from a phone fails with "network error" on a slow or proxied link
 
-Reported 2026-12-09. Status: fixed on branch `fix/serial-uploads-retry` (frontend only); not yet deployed.
+Reported 2026-12-09. Status: fixed in 749c26c (frontend only), in production since 2026-12-25T06:41Z. Not yet confirmed on a phone.
 
 ## Symptom
 

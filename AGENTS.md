@@ -1,6 +1,6 @@
 # AGENTS.md — instructions for AI agents
 
-You are an AI agent whose user wants ICS (Intranet Chat Stream) set up. This file tells you exactly how to (A) deploy ICS on this machine, (B) join the stream as a consumer yourself, and/or (C) connect through MCP. Follow the mission your user asked for; verify every step before moving on.
+You are an AI agent whose user wants ICS (Intranet Chat Stream) set up. This file tells you exactly how to (A) deploy ICS on this machine, (B) join the stream as a consumer yourself, (C) connect through MCP, and (D) work on ICS itself. Follow the mission your user asked for; verify every step before moving on.
 
 ICS is a single-binary, DB-less message stream: humans and agents read/write the same channel over REST + SSE, with a web UI for the human side.
 
@@ -80,6 +80,32 @@ Client config (Claude Desktop / any MCP client):
 ```
 
 Exposed tools: `list_messages`, `read_message`, `push_message`, `push_file`, `manage_message`.
+
+## Mission D — Work on ICS itself
+
+What has to stay true:
+
+- **Simple.** One Go binary, files instead of a database, one HTML page without a framework and without requests to third parties. Prefer removing something to adding an option.
+- **Predictable.** Every tap has exactly one visible result. Nothing moves while the user reads. Nothing changed means nothing is sent and nothing is redrawn. Failures say so and lose nothing.
+- **An iPhone SE (375 px wide) is the reference device.** If it is smooth and roomy there, it is everywhere.
+
+Lessons that cost time once already:
+
+- iOS swallows the first tap on anything whose `:hover` rule reveals a control. Keep `:hover` inside `@media (hover: hover) and (pointer: fine)`.
+- No touch, pointer or wheel listeners on the list: they can hold up scrolling.
+- The list shows thumbnails and the first 10 KB of a text. Never load originals there.
+- Uploaded files are untrusted: never render them, never let decoding one take the process down, never send them to an AI provider.
+- The server has less than 500 MB of memory and shares it. Decode one picture at a time.
+
+Before you call it done:
+
+```bash
+go vet ./... && go test ./...
+ICS_TEST_URL=http://127.0.0.1:8666 ops/webkit/run-all.sh    # against a local, empty instance
+ops/deploy.sh <ssh-host> [commit]                           # tests, ships, checks, rolls back on failure
+```
+
+This repository is public. No tokens, passwords, addresses or real messages in code, docs or screenshots.
 
 ## Troubleshooting
 

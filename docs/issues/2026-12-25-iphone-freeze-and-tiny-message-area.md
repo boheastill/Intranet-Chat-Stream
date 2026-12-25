@@ -1,6 +1,6 @@
 # iPhone SE: scrolling freezes, messages get a third of the screen, tapping does not copy
 
-Reported 2026-12-25. Status: fixed on branch `feat/mobile-first-ui`.
+Reported 2026-12-25. Status: fixed, in production since 2026-12-25T07:22Z (63184f4). Not yet confirmed on the phone.
 
 ## Symptoms
 

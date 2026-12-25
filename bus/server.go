@@ -61,16 +61,20 @@ func Run(cfg Config) error {
 	mux.HandleFunc("/api/stream", handleStream)
 	mux.HandleFunc("/api/login", handleLogin)
 	mux.HandleFunc("/api/download/", handleDownload)
+	mux.HandleFunc("/api/thumb/", handleThumb)
 	mux.HandleFunc("/", serveStatic)
 
 	// Order: observability outermost so it sees the final status of every
 	// request, including ones rejected by the middlewares below it.
 	handler := observe(securityHeaders(tokenAuthMiddleware(mux, config.Token)))
 
-	// Janitor: expire abandoned chunked uploads and their temp files
+	// Janitor: expire abandoned chunked uploads and their temp files, and keep
+	// thumbnails in step with the store.
 	go func() {
+		sweepThumbs()
 		for range time.Tick(time.Hour) {
 			sweepStaleChunks()
+			sweepThumbs()
 		}
 	}()
 

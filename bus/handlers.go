@@ -1,11 +1,11 @@
 package bus
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -67,13 +67,36 @@ func handleList(w http.ResponseWriter, r *http.Request) {
 	// Sort chronologically (newest timestamp first)
 	sort.Slice(messages, func(i, j int) bool {
 		// Extract numeric timestamp from ID to sort securely
-		return getTimestampFromID(messages[i].ID) > getTimestampFromID(messages[j].ID)
+		a, b := getTimestampFromID(messages[i].ID), getTimestampFromID(messages[j].ID)
+		if a != b {
+			return a > b
+		}
+		// Same second: any fixed order will do, as long as it ignores the pin.
+		// Without this, pinning a message made it swap places with its neighbour.
+		return unpinnedID(messages[i].ID) > unpinnedID(messages[j].ID)
 	})
 
 	w.Header().Set("X-Quota-Used", strconv.FormatInt(totalSize, 10))
 	w.Header().Set("X-Quota-Limit", strconv.FormatInt(maxDirSize, 10))
+
+	// The web UI polls this every 3 seconds and the answer is almost always "same
+	// as before". Say exactly that (304, no body): resending ~360 KB each time
+	// cost an open phone ~400 MB an hour, plus a JSON parse every 3 s.
+	body, err := json.Marshal(messages)
+	if err != nil {
+		http.Error(w, "Failed to encode messages", http.StatusInternalServerError)
+		return
+	}
+	// Weak on purpose: proxies recompress the body, which voids a strong tag.
+	tag := fmt.Sprintf(`"%x"`, sha256.Sum256(body))[:18] + `"`
+	w.Header().Set("ETag", "W/"+tag)
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if strings.TrimPrefix(r.Header.Get("If-None-Match"), "W/") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(messages)
+	w.Write(append(body, '\n'))
 }
 
 // handlePush creates a new text message or uploads a file, then cleans up space.
@@ -114,7 +137,7 @@ func handlePush(w http.ResponseWriter, r *http.Request) {
 		filename := fmt.Sprintf("%d_%s_text.txt", ts, device)
 		filePath := filepath.Join(targetDir, filename)
 
-		if err := os.WriteFile(filePath, []byte(textVal), 0644); err != nil {
+		if _, err := writeIntoStore(filePath, strings.NewReader(textVal)); err != nil {
 			http.Error(w, "Failed to write text file", http.StatusInternalServerError)
 			return
 		}
@@ -137,14 +160,7 @@ func handlePush(w http.ResponseWriter, r *http.Request) {
 		filename := fmt.Sprintf("%d_%s_%s", ts, device, origFilename)
 		filePath := filepath.Join(targetDir, filename)
 
-		out, err := os.Create(filePath)
-		if err != nil {
-			http.Error(w, "Failed to create destination file", http.StatusInternalServerError)
-			return
-		}
-		defer out.Close()
-
-		n, err := io.Copy(out, file)
+		n, err := writeIntoStore(filePath, file)
 		if err != nil {
 			http.Error(w, "Failed to save file data", http.StatusInternalServerError)
 			return
@@ -165,6 +181,7 @@ func handlePush(w http.ResponseWriter, r *http.Request) {
 
 	// Run rolling deletion to enforce max directory size
 	go cleanupOldFiles()
+	warmThumb(createdID)
 
 	// Broadcast SSE event
 	eventPayload := fmt.Sprintf("data: {\"event\":\"new_msg\",\"channel\":\"%s\",\"id\":\"%s\"}\n\n", channel, createdID)
@@ -288,6 +305,7 @@ func handleAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Failed to delete file", http.StatusInternalServerError)
 			return
 		}
+		removeThumb(payload.ID) // deleting a picture must delete every copy of it
 
 	default:
 		http.Error(w, "Unknown action", http.StatusBadRequest)
@@ -314,14 +332,13 @@ func handleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	safePath, err := getSafeFilePath(id)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	safePath, err := locateFile(id)
+	if errors.Is(err, os.ErrNotExist) {
+		http.Error(w, "File not found", http.StatusNotFound)
 		return
 	}
-
-	if _, err := os.Stat(safePath); os.IsNotExist(err) {
-		http.Error(w, "File not found", http.StatusNotFound)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 

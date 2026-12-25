@@ -6,12 +6,14 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // maxDirSize is the rolling storage quota for ./files (overridable via env).
@@ -27,10 +29,13 @@ type Message struct {
 	Type     string `json:"type"`
 	Filename string `json:"filename,omitempty"`
 	Content  string `json:"content,omitempty"`
-	Size     string `json:"size,omitempty"`
-	Time     string `json:"time"`
-	Pinned   bool   `json:"pinned"`
-	Device   string `json:"device"`
+	// Truncated marks Content as only the first 10 KB; the whole text is at
+	// /api/download/{id}. Clients should test this, not the wording of the notice.
+	Truncated bool   `json:"truncated,omitempty"`
+	Size      string `json:"size,omitempty"`
+	Time      string `json:"time"`
+	Pinned    bool   `json:"pinned"`
+	Device    string `json:"device"`
 }
 
 // ActionPayload is the JSON structure for pin/unpin/delete operations.
@@ -78,6 +83,36 @@ func getSafeFilePath(id string) (string, error) {
 	}
 
 	return safePath, nil
+}
+
+// unpinnedID returns the part of a message ID that never changes: pinning
+// renames the file by putting "pinned_" in front of its name.
+func unpinnedID(id string) string {
+	dir, name := path.Split(id)
+	return dir + strings.TrimPrefix(name, "pinned_")
+}
+
+// locateFile finds a message's file by ID. Pinning renames the file, so an ID
+// taken before a pin or unpin elsewhere is still honoured for reading: a page
+// that is a few seconds out of date must not have dead links.
+func locateFile(id string) (string, error) {
+	path, err := getSafeFilePath(id)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	dir, name := filepath.Split(path)
+	twin, wasPinned := strings.CutPrefix(name, "pinned_")
+	if !wasPinned {
+		twin = "pinned_" + name
+	}
+	twin = filepath.Join(dir, twin)
+	if _, err := os.Stat(twin); err != nil {
+		return "", os.ErrNotExist
+	}
+	return twin, nil
 }
 
 // parseFilename parses metadata out of the actual filesystem filename.
@@ -143,7 +178,16 @@ func parseFilename(filename string, targetDir string) (*Message, error) {
 					if err != nil && err != io.EOF {
 						msg.Content = "[Error: failed to read partial text message]"
 					} else {
+						// The cut can land inside a multi-byte character; drop that
+						// partial character instead of showing a replacement glyph.
+						for i := 0; i < utf8.UTFMax-1 && n > 0; i++ {
+							if r, size := utf8.DecodeLastRune(buf[:n]); r != utf8.RuneError || size != 1 {
+								break
+							}
+							n--
+						}
 						msg.Content = string(buf[:n]) + "\n... [truncated — download the full file to read everything]"
+						msg.Truncated = true
 					}
 				}
 			}
@@ -177,6 +221,32 @@ func uniqueTimestamp(dir string, start int64, device, suffix string) int64 {
 		}
 		ts++
 	}
+}
+
+// writeIntoStore writes src to dst so that dst only ever appears complete. The
+// list is polled every few seconds: a client that caught a file halfway through
+// being written would show (and, for images, cache) a broken message. The temp
+// file sits in files/.chunks, which the list and the quota both ignore.
+func writeIntoStore(dst string, src io.Reader) (int64, error) {
+	if err := os.MkdirAll(chunksRoot(), 0755); err != nil {
+		return 0, err
+	}
+	tmp, err := os.CreateTemp(chunksRoot(), "push-*")
+	if err != nil {
+		return 0, err
+	}
+	defer os.Remove(tmp.Name()) // no-op once renamed
+	n, err := io.Copy(tmp, src)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0644) // CreateTemp makes 0600
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), dst)
+	}
+	return n, err
 }
 
 func formatSize(size int64) string {
@@ -260,6 +330,9 @@ func cleanupOldFiles() {
 
 		if err := os.Remove(f.path); err == nil {
 			totalSize -= f.size
+			if rel, err := filepath.Rel(filesDir, f.path); err == nil {
+				removeThumb(filepath.ToSlash(rel))
+			}
 			log.Printf("[SYSTEM] CLEANUP: removed oldest unpinned file %s (size: %s)", f.name, formatSize(f.size))
 		} else {
 			log.Printf("[SYSTEM] CLEANUP WARNING: failed to delete file %s: %v", f.name, err)

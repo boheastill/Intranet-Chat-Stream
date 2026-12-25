@@ -321,6 +321,7 @@ func handleChunkComplete(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[%s] CHUNK COMPLETE: device=%s, id=%s, size=%s", getClientIP(r), sess.Device, id, formatSize(sess.Size))
 
 	go cleanupOldFiles()
+	warmThumb(id)
 
 	eventPayload := fmt.Sprintf("data: {\"event\":\"new_msg\",\"channel\":\"%s\",\"id\":\"%s\"}\n\n", sess.Channel, id)
 	broadcaster.Broadcast(sess.Channel, eventPayload)

@@ -39,3 +39,26 @@ func TestDownloadIsNeverRenderable(t *testing.T) {
 		}
 	}
 }
+
+// A page loaded before a message was pinned still holds the old ID in its
+// links. Reading through it must work; escaping the store must not.
+func TestDownloadSurvivesPinAndUnpin(t *testing.T) {
+	oldFilesDir := filesDir
+	filesDir = t.TempDir()
+	defer func() { filesDir = oldFilesDir }()
+	os.WriteFile(filepath.Join(filesDir, "pinned_1700000000_pc_a.txt"), []byte("A"), 0644)
+	os.WriteFile(filepath.Join(filesDir, "1700000001_pc_b.txt"), []byte("B"), 0644)
+
+	for id, want := range map[string]int{
+		"1700000000_pc_a.txt":        200, // pinned since
+		"pinned_1700000001_pc_b.txt": 200, // unpinned since
+		"1700000009_pc_none.txt":     404,
+		"../1700000001_pc_b.txt":     400,
+	} {
+		w := httptest.NewRecorder()
+		handleDownload(w, httptest.NewRequest("GET", "/api/download/"+id, nil))
+		if w.Code != want {
+			t.Errorf("%s: want %d, got %d", id, want, w.Code)
+		}
+	}
+}

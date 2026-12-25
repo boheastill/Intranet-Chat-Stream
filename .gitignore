@@ -11,6 +11,7 @@
 
 # Local storage and runtime state
 /files/
+/thumbs/
 /config.json
 /pipeline.seen.json
 /pipeline.knowledge.json

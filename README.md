@@ -20,7 +20,8 @@ Think of it as a private, persistent clipboard-meets-message-bus: every device (
 
 - **Zero database, zero setup** — messages and files live on the filesystem. Run the binary and you're done. Rolling cleanup keeps disk usage under a configurable quota (default 2 GB).
 - **One stream, every device** — paste a verification code on your PC, read it on your phone. Drop files from mobile, pull them from a script. Real-time sync via SSE.
-- **AI agents are first-class citizens** — a built-in pipeline watches the stream; messages hitting a trigger word (`@ds`, `@mi`, `@ag`, `@cc`) are routed to a configurable AI backend (DeepSeek / Xiaomi MiMo), and replies flow back into the stream tagged `device=ai`. External agents integrate with ~10 lines of Python.
+- **Made for a small phone** — one tap copies a message, web addresses are links, pictures arrive as thumbnails, and the list never jumps while you read. All of it fits an iPhone SE.
+- **AI agents are first-class citizens** — a built-in pipeline watches the stream; typed messages (never files) hitting a trigger word (`@ds`, `@mi`, `@ag`, `@cc`) are routed to a configurable AI backend (DeepSeek / Xiaomi MiMo), and replies flow back into the stream tagged `device=ai`. External agents integrate with ~10 lines of Python.
 - **Dumb pipe, smart consumers** — the core stays a stateless, high-concurrency data channel. Intelligence lives at the edges, fully decoupled behind token auth.
 - **Chunked, resumable uploads** — files above ~90 MB are automatically sent in 8 MB slices (init / status / data / complete endpoints), so videos sail past proxies that cap a single request body (e.g. Cloudflare's free-plan ~100 MB limit) and interrupted transfers resume from where they stopped.
 - **Designed for tunnel-only exposure** — binds to `127.0.0.1` only; pair it with Cloudflare Tunnel (or any reverse proxy) so no inbound port is ever open to the internet. Login throttling is applied globally as well as per source IP: failed attempts slow *every* wrong login down (capped at 60 s) while correct credentials pass instantly — rotating IPs buy an attacker nothing.
@@ -65,7 +66,7 @@ sequenceDiagram
 - `pipeline/` — SSE consumer → trigger-word routing → AI backend → reply push
 - `ai/` — backend interface + DeepSeek / MiMo implementations + router table
 - `knowledge/` — file-based knowledge base with keyword retrieval
-- `static/index.html` — single-page frosted-glass web client
+- `static/index.html` — the web client: one page, no framework, no third-party requests
 
 ## 🤖 Agent-native: let your AI set it up
 
@@ -108,7 +109,8 @@ All endpoints require `X-Auth-Token` (except `/api/login`).
 
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/api/list` | GET | Fetch the stream (newest first). Quota usage returned in `X-Quota-Used` / `X-Quota-Limit` headers. Text > 10 KB is truncated in list view for fast polling. |
+| `/api/list` | GET | Fetch the stream (newest first). Quota usage returned in `X-Quota-Used` / `X-Quota-Limit` headers. Text > 10 KB is cut in list view (and marked `"truncated": true`). Send the `ETag` back as `If-None-Match` and an unchanged list costs an empty `304`. |
+| `/api/thumb/{id}` | GET | Small JPEG preview of an image message; `415` if there is none. |
 | `/api/push` | POST | Multipart form: `text` and/or `file`, optional `device` tag (`pc` / `mobile` / `ai` / `web`). |
 | `/api/action` | POST | JSON `{"id": "...", "action": "pin" \| "unpin" \| "delete"}`. |
 | `/api/login` | POST | JSON `{"password": "...", "key": "..."}` → returns the token. Rate-limited per IP. |
@@ -135,7 +137,13 @@ requests.post(f"{BASE_URL}/api/push", headers=headers,
 GOOS=linux GOARCH=amd64 go build -o ics
 ```
 
-Upload `ics` + `static/` to your server, then:
+Upload `ics` + `static/` to your server, then set up the service (below). From then on, one command tests a commit, builds it, puts it live and checks it — and puts the old version back if it does not work. Going back later is the same command with an older commit:
+
+```bash
+ops/deploy.sh <ssh-host> [commit]
+```
+
+The service:
 
 ```ini
 # /etc/systemd/system/ics.service

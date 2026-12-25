@@ -19,6 +19,7 @@ Base URL: `https://flow.bohea.us`(Cloudflare Tunnel → 服务器 `127.0.0.1:666
 | POST | `/api/push/chunk/complete` | 分片上传:落盘并广播(JSON: id) |
 | POST | `/api/action` | pin / unpin / delete(JSON body) |
 | GET | `/api/download/{id}` | 取消息/文件原始内容 |
+| GET | `/api/thumb/{id}` | 图片消息的缩略图(JPEG,最大 800×480);没有缩略图返回 415 |
 | GET | `/api/stream` | SSE 事件流 |
 | POST | `/api/login` | 换 token |
 
@@ -74,6 +75,10 @@ curl -H "X-Auth-Token: <token>" "https://flow.bohea.us/api/download/syslog/17867
 ```
 文本消息 `content` 内联;文件消息 `content` 为元信息,内容走 `/api/download/{id}`。
 
+- **超过 10KB 的文本只给开头**,并带 `"truncated": true`;要全文走 `/api/download/{id}`
+- **没变化就不传**:响应带 `ETag`,下次请求放进 `If-None-Match`,列表没变时返回空的 `304`(配额头仍在)。不带这个头的调用方不受影响,永远是 `200` + 全量
+- pin/unpin 会改 ID(加/去 `pinned_` 前缀);`download` 和 `thumb` 两种写法都认,`action` 必须用当前 ID
+
 ## 6. 管理动作(pin / unpin / delete)
 
 ```bash
@@ -105,5 +110,5 @@ data: {"event":"new_msg","channel":"<channel>","id":"<id>"}
 ## 9. 注意
 
 - 存储为扁平文件(`files/`),2GB 滚动配额,删最旧未 pin 消息
-- AI pipeline 会消费带触发 token(`@ds`/`@mi`/...)的消息——**纯系统通知类消息不要带这些 token**,避免误触发 AI 回复
+- AI pipeline 会消费带触发 token(`@ds`/`@mi`/...)的**文字**消息——**纯系统通知类消息不要带这些 token**(或用 `device=ai`),避免误触发 AI 回复。文件内容不会被读取,也不会发给 AI
 - PowerShell 5.1 脚本写消息时保持脚本纯 ASCII(无 BOM 中文会解析失败),消息文本本身可为 UTF-8

@@ -4,19 +4,21 @@
 
 ICS-Core 是一个超轻量级、零数据库（DB-Less）、面向“人机协同（HITL）”与“跨设备数据流”设计的极简剪贴板及文件中转站。
 
-本仓库实现了 **ICS-Core（数据面 / 哑管道）** 的 Go 语言核心后端，以及对应的磨砂玻璃现代 Web 前端。
+本仓库实现了 **ICS-Core（数据面 / 哑管道）** 的 Go 语言核心后端，以及对应的单页 Web 前端。
 
 ---
 
 ## 1. 核心架构哲学 (Dumb Pipe & Smart Consumers)
 
 *   **ICS-Core (哑管道 / Go)**：定位为无状态、高并发、高稳定的数据流通道，只负责文本/文件存盘、检索、磁盘容量统计及空间滚动清理。
-    *   **大文本截断防御**：获取列表时，文本文件若超过 10KB 自动截断并追加提示，保障长文本频繁轮询时的无感 I/O 和极致首屏加载性能。
+    *   **大文本截断防御**：获取列表时，文本文件若超过 10KB 只给开头（带 `"truncated": true`），全文点一下消息即可复制，或通过 `/api/download/{id}` 获取。
+    *   **没变化就不传**：列表带 `ETag`，没有新消息时轮询只返回空的 `304`；图片列表只用 `/api/thumb/{id}` 缩略图，原图点开才下载。
     *   **极简审计日志**：对成功的写入、操作和系统级淘汰，通过标准输出流（Stdout / systemd journal）打印无噪音审计日志。
 *   **Web 客户端 (HTML5/JS)**：提供极致阅读器体验的单页应用。
-    *   **亮色纸质护眼主题**：全天候护眼配色，自适应设备高度（防软键盘遮挡），实现 100dvh 无缝体验。
+    *   **为小屏手机设计**（以 iPhone SE 为准）：顶栏和输入框各占一行，其余全给消息。点一下消息就复制全文，网址就是链接，长文自动折叠。
+    *   **看的时候不会跳**：往下翻看时来了新消息，只在顶部提示“↑ n 条新消息”，点一下才过去。
     *   **多文件无缝秒传**：深度整合系统文件管理器，支持多文件并发选择并自动上传，告别多余的“确认”点击。
-*   **AI Pipeline (智能管道 / Go，内置)**：与 Message Bus 同进程运行的被动消费者。它监听消息流，命中触发词（`@ds`/`@mi`/`@ag`/`@cc`）时路由到对应 AI 后端（DeepSeek / 小米 MiMo），把回复以 `device=ai` 推回流。触发词路由表见 `ai/router.go`。
+*   **AI Pipeline (智能管道 / Go，内置)**：与 Message Bus 同进程运行的被动消费者。它监听消息流，文字消息（文件内容永远不会发给 AI）命中触发词（`@ds`/`@mi`/`@ag`/`@cc`）时路由到对应 AI 后端（DeepSeek / 小米 MiMo），把回复以 `device=ai` 推回流。触发词路由表见 `ai/router.go`。
 *   **Consumers (智能消费者 / Python/JS)**：您的本地 AI 自动化 Agent（如任务抓取、通知推送脚本）。通过标准的 API Header Token 进行鉴权消费，与核心服务彻底解耦。
 
 ---
@@ -30,6 +32,8 @@ ics-core/                 # Go module `ics`
 │   ├── server.go         #   Run/路由/中间件/静态文件
 │   ├── handlers.go       #   list/push/action/stream/download/login
 │   ├── store.go          #   文件存储与文件名解析、滚动清理
+│   ├── chunk.go          #   大文件分片上传、断点续传
+│   ├── thumb.go          #   图片缩略图（存在 thumbs/，可随时删，会自动重建）
 │   ├── config.go         #   Config 加载/生成
 │   ├── broadcaster.go    #   SSE 广播
 │   └── auth.go           #   Token 中间件 + 登录指数退避
@@ -38,8 +42,14 @@ ics-core/                 # Go module `ics`
 ├── ai/                   # AI Backend 接口 + Template + DeepSeek + MiMo + router(触发词路由表)
 ├── knowledge/            # 文件级知识库（关键词检索）
 ├── static/
-│   └── index.html        # 单页面现代 Web 前端（磨砂玻璃 + 设备检测 + 登出）
+│   ├── index.html        # 单页 Web 前端：无框架、不请求任何第三方
+│   ├── manifest.json     # 添加到主屏幕时的名称与图标
+│   └── icon.png
+├── ops/
+│   ├── deploy.sh         # 一条命令上线；失败自动退回旧版
+│   └── webkit/           # 用 Safari 内核跑的界面回归测试
 ├── files/                # 物理存储历史文件和图片（运行自动创建，git 已忽略）
+├── thumbs/               # 缩略图缓存（运行自动创建，不占配额，git 已忽略）
 ├── config.json           # Token/登录暗号/密保密码（运行自动生成，git 已忽略）
 ├── .gitignore
 └── README.md             # 本说明文档
@@ -116,6 +126,14 @@ sudo systemctl daemon-reload
 sudo systemctl enable ics --now
 ```
 
+### 5.4 之后每次更新：一条命令
+```bash
+ops/deploy.sh <ssh主机> [提交号]      # 不写提交号就是当前提交
+```
+它先跑测试、再编译上传、切换并检查；新版不正常就自动退回旧版。发布的永远是某个提交，不是文件夹里没提交的内容。
+想退回以前的版本，换成老的提交号再跑一次即可。消息和配置（`files/`、`config.json`、`ics.env`）不会被碰。
+Windows 上在 Git Bash 里运行。
+
 ---
 
 ## 6. API 协议规范 (API Contract)
@@ -125,6 +143,7 @@ sudo systemctl enable ics --now
 *   **响应 Header**（附带容量指标）：
     *   `X-Quota-Used`：当前 `./files` 已占用字节数 (bytes)
     *   `X-Quota-Limit`：总磁盘空间配额字节数 (默认 2147483648 bytes, 即 2GB)
+    *   `ETag`：列表版本。下次请求用 `If-None-Match` 带回来，没有变化就返回空的 `304`
 *   **响应示例** (按时间戳倒序)：
     ```json
     [
@@ -182,12 +201,12 @@ sudo systemctl enable ics --now
     }
     ```
 
-### 6.4 `POST /api/action` (置顶/取消置顶/删除卡片)
+### 6.4 `POST /api/action` (保护/取消保护/删除消息)
 *   **请求 Header**：`X-Auth-Token: [您的密钥]`
 *   **请求体** (JSON)：
     ```json
     {"id": "1780167900_pc_text.txt", "action": "pin"} 
-    // 支持 action: "pin" (置顶保护), "unpin" (取消置顶), "delete" (物理删除)
+    // 支持 action: "pin" (保护：空间满时不会被自动清理), "unpin" (取消保护), "delete" (物理删除)
     ```
 
 ---

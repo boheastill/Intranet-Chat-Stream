@@ -66,7 +66,8 @@ def main():
         print("\n### C. touch target sizes (Apple HIG: 44x44pt)")
         small = pg.evaluate("""() => {
             const out = [];
-            document.querySelectorAll('button, a, input[type=checkbox]').forEach(el => {
+            // Links inside a sentence are text, not controls (WCAG 2.5.8 exempts them).
+            document.querySelectorAll('button, a:not(.link), select, input[type=checkbox]').forEach(el => {
                 if (!el.offsetParent) return;
                 const r = el.getBoundingClientRect();
                 if (r.width === 0 || r.height === 0) return;

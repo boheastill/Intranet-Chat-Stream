@@ -35,14 +35,14 @@ def run(p, url, label):
     # Retry the initial navigation. This host intermittently raises
     # ERR_NETWORK_CHANGED on a cold Chromium network stack, and a failed goto can
     # leave a half-loaded document behind — so verify the app actually rendered
-    # (badge present, login modal shown) rather than trusting goto's return.
+    # (login modal shown, scripts ran) rather than trusting goto's return.
     last = None
     for attempt in range(5):
         try:
             page.goto(url, wait_until="load", timeout=30000)
             page.wait_for_selector("#loginModal", state="visible", timeout=15000)
-            if "LOGIN FIX V12" not in page.content():
-                raise RuntimeError("stale document (no V12 badge)")
+            if not page.evaluate("() => typeof window.icsLoginSubmit === 'function'"):
+                raise RuntimeError("half-loaded document (login script missing)")
             last = None
             break
         except Exception as e:

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,7 +25,11 @@ func handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	channel, targetDir := getChannelDir(r)
+	channel, targetDir, err := channelDir(r.URL.Query().Get("channel"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	entries, err := os.ReadDir(targetDir)
 	if err != nil {
@@ -99,102 +104,6 @@ func handleList(w http.ResponseWriter, r *http.Request) {
 	w.Write(append(body, '\n'))
 }
 
-// handlePush creates a new text message or uploads a file, then cleans up space.
-func handlePush(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	// Limit request size to prevent memory exhaustion
-	r.Body = http.MaxBytesReader(w, r.Body, maxFileSize)
-	// Accept both multipart/form-data and application/x-www-form-urlencoded.
-	// For the latter ParseMultipartForm returns http.ErrNotMultipart, but ParseForm
-	// has already populated r.Form, so a plain urlencoded text push still works.
-	if err := r.ParseMultipartForm(32 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) { // 32MB in-memory buffer
-		http.Error(w, "Request too large or invalid multipart form", http.StatusBadRequest)
-		return
-	}
-
-	device := r.FormValue("device")
-	if device != "pc" && device != "mobile" && device != "ai" && device != "web" {
-		device = "pc" // Default
-	}
-
-	now := time.Now().Unix()
-	var createdID string
-	var pushSize int64
-
-	channel, targetDir := getChannelDir(r)
-	if channel != "" {
-		os.MkdirAll(targetDir, 0755)
-	}
-
-	// 1. Check for text push
-	textVal := r.FormValue("text")
-	if strings.TrimSpace(textVal) != "" {
-		ts := uniqueTimestamp(targetDir, now, device, "text.txt")
-		filename := fmt.Sprintf("%d_%s_text.txt", ts, device)
-		filePath := filepath.Join(targetDir, filename)
-
-		if _, err := writeIntoStore(filePath, strings.NewReader(textVal)); err != nil {
-			http.Error(w, "Failed to write text file", http.StatusInternalServerError)
-			return
-		}
-		createdID = filename
-		if channel != "" {
-			createdID = channel + "/" + createdID
-		}
-		pushSize = int64(len(textVal))
-	}
-
-	// 2. Check for file push
-	file, header, err := r.FormFile("file")
-	if err == nil {
-		defer file.Close()
-
-		// Sanitize filename to avoid path injection
-		origFilename := sanitizeFilename(header.Filename)
-
-		ts := uniqueTimestamp(targetDir, now, device, origFilename)
-		filename := fmt.Sprintf("%d_%s_%s", ts, device, origFilename)
-		filePath := filepath.Join(targetDir, filename)
-
-		n, err := writeIntoStore(filePath, file)
-		if err != nil {
-			http.Error(w, "Failed to save file data", http.StatusInternalServerError)
-			return
-		}
-		createdID = filename
-		if channel != "" {
-			createdID = channel + "/" + createdID
-		}
-		pushSize = n
-	}
-
-	if createdID == "" {
-		http.Error(w, "Empty push request (no text or file)", http.StatusBadRequest)
-		return
-	}
-
-	log.Printf("[%s] PUSH SUCCESS: device=%s, id=%s, size=%s", getClientIP(r), device, createdID, formatSize(pushSize))
-
-	// Run rolling deletion to enforce max directory size
-	go cleanupOldFiles()
-	warmThumb(createdID)
-
-	// Broadcast SSE event
-	eventPayload := fmt.Sprintf("data: {\"event\":\"new_msg\",\"channel\":\"%s\",\"id\":\"%s\"}\n\n", channel, createdID)
-	broadcaster.Broadcast(channel, eventPayload)
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(map[string]string{
-		"status": "success",
-		"id":     createdID,
-	})
-}
-
 // handleStream handles SSE long-polling connections.
 func handleStream(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -212,7 +121,11 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 
-	channel := strings.TrimSpace(r.URL.Query().Get("channel"))
+	channel, _, err := channelDir(r.URL.Query().Get("channel"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	client := &SSEClient{
 		Channel: channel,
@@ -306,6 +219,7 @@ func handleAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		removeThumb(payload.ID) // deleting a picture must delete every copy of it
+		removeMeta(filepath.Split(safePath))
 
 	default:
 		http.Error(w, "Unknown action", http.StatusBadRequest)
@@ -368,9 +282,12 @@ func handleDownload(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("download") == "1" {
 		disposition = "attachment"
 	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename=%q", disposition, origFilename))
-	// Enable cache control for immutable files (our filenames contain epoch timestamp, so they are immutable)
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	// Encodes names in any language the way browsers expect (filename*=utf-8''…).
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": origFilename}))
+	// An ID never points at different content later, so the browser may keep the
+	// file. SECURITY: "private" is essential. With "public" the CDN kept copies of
+	// pictures and PDFs and served them without a token, even after deletion.
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 
 	http.ServeFile(w, r, safePath)
 }
@@ -563,7 +480,7 @@ func handleChannels(w http.ResponseWriter, r *http.Request) {
 	entries, err := os.ReadDir(filesDir)
 	if err == nil {
 		for _, e := range entries {
-			if e.IsDir() {
+			if e.IsDir() && e.Name()[0] != '.' {
 				chans = append(chans, e.Name())
 			}
 		}

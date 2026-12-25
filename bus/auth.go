@@ -49,7 +49,7 @@ func tokenAuthMiddleware(next http.Handler, secretToken string) http.Handler {
 			if shouldLogAuthFailure(r.RemoteAddr, r.Method, r.URL.Path) {
 				log.Printf("[%s] Blocked Unauthorized request: %s %s (Token mismatch) — further failures from this source are silenced until it succeeds", r.RemoteAddr, r.Method, r.URL.Path)
 			}
-			http.Error(w, "Unauthorized: Invalid or missing token", http.StatusUnauthorized)
+			http.Error(w, "Unauthorized: invalid or missing token (header X-Auth-Token). "+helpHint, http.StatusUnauthorized)
 			return
 		}
 		noteAuthSuccess(r.RemoteAddr)

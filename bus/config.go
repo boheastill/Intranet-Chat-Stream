@@ -26,7 +26,7 @@ type Config struct {
 func generateRandomToken() string {
 	bytes := make([]byte, 16)
 	if _, err := rand.Read(bytes); err != nil {
-		return "default_secure_token_9981"
+		log.Fatalf("cannot generate a token: %v", err)
 	}
 	return hex.EncodeToString(bytes)
 }
@@ -52,24 +52,13 @@ func LoadConfig() Config {
 
 	data, err := os.ReadFile(configPath)
 	if err != nil {
-		log.Printf("Warning: failed to read config.json: %v. Using defaults.", err)
-		return Config{
-			Token:    "temporary_token",
-			Password: defaultPassword,
-			LoginKey: defaultLoginKey,
-			Port:     defaultPort,
-		}
+		log.Fatalf("cannot read config.json: %v", err)
 	}
 
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil || cfg.Token == "" {
-		log.Printf("Warning: invalid config.json. Using defaults.")
-		return Config{
-			Token:    "temporary_token",
-			Password: defaultPassword,
-			LoginKey: defaultLoginKey,
-			Port:     defaultPort,
-		}
+		// Never fall back to built-in credentials: they are in a public repository.
+		log.Fatalf("config.json is damaged or has no token (%v). Repair it, or remove it to start with a new one", err)
 	}
 
 	needsSave := false

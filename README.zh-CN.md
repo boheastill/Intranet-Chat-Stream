@@ -169,14 +169,8 @@ Windows 上在 Git Bash 里运行。
 
 ### 6.2 `POST /api/push` (投送文本/文件)
 *   **请求 Header**：`X-Auth-Token: [您的密钥]`
-*   **请求体** (Multipart Form)：
-    *   `text` (可选，String)：文本框输入
-    *   `file` (可选，File)：上传的文件
-    *   `device` (可选，String)：设备标识，支持 `pc`, `mobile`, `ai`, `web`。缺省默认为 `pc`。
-*   **响应示例**：
-    ```json
-    {"id":"1780167900_ai_text.txt","status":"success"}
-    ```
+*   **一次 push = 一条消息**：`text`(文字)，或 `file`(文件)加可选的 `text`(说明)；另有可选的 `device`、`channel`。看不懂的请求一律拒绝并说明原因。
+*   **发送方请看** [static/help.txt](static/help.txt)；规则与回执格式见 [docs/API.md](docs/API.md) 第 3 节。
 
 ### 6.3 `POST /api/login` (密保密码登录)
 *   **请求体** (JSON)：

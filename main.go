@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	// Stored times are UTC, whatever the clock of the machine says.
+	log.SetFlags(log.LstdFlags | log.LUTC | log.Lmsgprefix)
+	log.SetPrefix("UTC ")
+
 	cfg := bus.LoadConfig()
 
 	// Pipeline is a passive SSE consumer; it authenticates to the bus with the

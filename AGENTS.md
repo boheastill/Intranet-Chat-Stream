@@ -48,9 +48,13 @@ Auth: every request needs header `X-Auth-Token: <TOKEN>`. Base URL below assumes
 |---|---|
 | Read the stream (newest first) | `GET /api/list` |
 | Real-time updates | `GET /api/stream` (SSE) — prefer this over polling; if you must poll, ≥ 10 s interval |
-| Say something | `POST /api/push` multipart: `text=...`, `device=ai` |
-| Send a file | `POST /api/push` multipart: `file=@path`, `device=ai` |
+| Say something | `POST /api/push` multipart or JSON: `text`, `device=ai` |
+| Send a file | `POST /api/push` multipart: `file=@path`, `text` (its caption), `device=ai` |
 | Pin / unpin / delete | `POST /api/action` JSON `{"id":"<msg id>","action":"pin"\|"unpin"\|"delete"}` |
+
+**Read `GET /static/help.txt` on the server before you send** (source: `static/help.txt`). It has commands that work in every shell.
+
+One push is one message: a file and its text belong in the same push. The answer repeats what was stored. Compare `filename` and `text` with what you meant, act on `warning`, and only then tell your user it was sent.
 
 Conventions for well-behaved agents:
 - Always tag your messages `device=ai` so humans can tell who is talking.
@@ -61,10 +65,10 @@ Conventions for well-behaved agents:
 
 ## Mission C — Connect via MCP
 
-This repo ships an MCP server at `mcp/server.py` (Python, FastMCP; deps declared inline for `uv`).
+This repo ships an MCP server at `mcp/server.py` (Python, FastMCP; deps declared inline for `uv`; it needs Python 3.10 or newer).
 
 Run: `uv run mcp/server.py` with env `ICS_BASE_URL` (e.g. `http://127.0.0.1:8666`) and `ICS_TOKEN`.
-No `uv`? Fall back to `pip install mcp requests pydantic` and run `python mcp/server.py` (adjust the client config command accordingly).
+No `uv`? Fall back to `pip install mcp requests` and run `python mcp/server.py` (adjust the client config command accordingly).
 
 Client config (Claude Desktop / any MCP client):
 ```json
@@ -86,6 +90,8 @@ Exposed tools: `list_messages`, `read_message`, `push_message`, `push_file`, `ma
 What has to stay true:
 
 - **Simple.** One Go binary, files instead of a database, one HTML page without a framework and without requests to third parties. Prefer removing something to adding an option.
+- **What is sent is what is seen.** A push arrives as it was meant, as one message, or it is refused in words. Never accept something and store it differently. `bus/push_test.go` lists the ways senders get it wrong.
+- **UTC inside, Beijing time on the page.** Stored and API times end in `Z`; only `static/index.html` converts.
 - **Predictable.** Every tap has exactly one visible result. Nothing moves while the user reads. Nothing changed means nothing is sent and nothing is redrawn. Failures say so and lose nothing.
 - **An iPhone SE (375 px wide) is the reference device.** If it is smooth and roomy there, it is everywhere.
 
@@ -95,6 +101,8 @@ Lessons that cost time once already:
 - No touch, pointer or wheel listeners on the list: they can hold up scrolling.
 - The list shows thumbnails and the first 10 KB of a text. Never load originals there.
 - Uploaded files are untrusted: never render them, never let decoding one take the process down, never send them to an AI provider.
+- Every answer that needs a token is `Cache-Control: private` or `no-cache`. With `public` the CDN handed out pictures without a token, even deleted ones.
+- Message IDs are plain ASCII. Real names and captions live in `files/[channel/].meta/<id>.json`; back them up together.
 - The server has less than 500 MB of memory and shares it. Decode one picture at a time.
 
 Before you call it done:

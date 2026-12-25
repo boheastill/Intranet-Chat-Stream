@@ -8,6 +8,8 @@ Pins the behaviour that makes ICS usable there:
   - pictures come as thumbnails; originals are never fetched by the list
   - an unchanged list costs an empty 304, and nothing is redrawn
   - the list never moves while you read; news waits behind the pill
+  - a file shows its real name and the text sent with it, in one card
+  - times are Beijing time on any device
 
 Runs only against an empty instance; it refuses to touch a stream in use.
 """
@@ -77,7 +79,9 @@ with sync_playwright() as p:
         made.append(ids[name])
     ids["photo"] = push(token, file=("photo.png", png(1600, 1200)), device="mobile")
     ids["bad"] = push(token, file=("broken.webp", b"not an image" * 200000), device="mobile")
-    made += [ids["photo"], ids["bad"]]
+    long_name = "2026年12月 三台手机 sing-box 配置（新加坡优先、备用美国）最终确认版-v3 请用这个.json"
+    ids["doc"] = push(token, "装法见 https://a.example.com/setup 第二步", file=(long_name, b"{}"))
+    made += [ids["photo"], ids["bad"], ids["doc"]]
 
     b = p.webkit.launch(headless=True)
     dev = dict(p.devices["iPhone SE (3rd gen)"], viewport={"width": 375, "height": 553})
@@ -196,6 +200,22 @@ with sync_playwright() as p:
     ck("its copy button still copies the address", copied() == ["https://github.com/boheastill/Intranet-Chat-Stream"])
     ck("markup in a message stays text", pg.evaluate("() => !window.pwned") and card("evil").locator("img, script").count() == 0)
 
+    print("\n### K. a file and its text are one message")
+    doc = card("doc")
+    ck("the name is shown as it was sent", doc.locator(".file-name").inner_text() == long_name, doc.locator(".file-name").inner_text())
+    ck("all of it is visible", doc.locator(".file-name").evaluate("e => e.scrollWidth <= e.clientWidth && getComputedStyle(e).whiteSpace !== 'nowrap'"))
+    ck("the text is in the same card, with its link", doc.locator(".caption a.link").get_attribute("href") == "https://a.example.com/setup")
+    doc.locator(".caption").tap(position={"x": 10, "y": 20})     # its first line
+    pg.wait_for_timeout(100)
+    got = copied()
+    ck("tapping the text copies the text", got == ["装法见 https://a.example.com/setup 第二步"], got)
+    with pg.expect_download() as dl:
+        doc.locator(".file-name").tap(position={"x": 10, "y": 15})
+    ck("the file is saved under its real name", dl.value.suggested_filename == long_name, dl.value.suggested_filename)
+    sent = int(ids["doc"].split("_")[0])
+    ck("times are Beijing time, also on a phone set to New York",
+       doc.locator(".bubble-time").inner_text() == time.strftime("%m-%d %H:%M", time.gmtime(sent + 8 * 3600)), doc.locator(".bubble-time").inner_text())
+
     print("\n### E. older messages load as you scroll")
     n0 = pg.locator(".message-card").count()
     for _ in range(12):
@@ -283,6 +303,16 @@ with sync_playwright() as p:
     pg.wait_for_timeout(5000)
     ck("and does not come back, not even for a moment", pg.evaluate("() => window.ghosts") == 0 and
        "arrived while reading" not in pg.inner_text("#timeline"), pg.evaluate("() => window.ghosts"))
+
+    print("\n### L. an upload that is cut off continues in pieces")
+    big = os.urandom(6 * 1024 * 1024 + 123)     # seven pieces of 1 MB
+    pg.route("**/api/push", lambda r: r.abort())
+    pg.set_input_files("#fileInput", [{"name": "大 文件.bin", "mimeType": "application/octet-stream", "buffer": big}])
+    pg.wait_for_function("() => list.concat(waiting || []).some(m => m.filename === '大 文件.bin')", timeout=20000)
+    pg.unroute("**/api/push")
+    made.append(pg.evaluate("() => list.concat(waiting || []).find(m => m.filename === '大 文件.bin').id"))
+    with urllib.request.urlopen(urllib.request.Request(BASE + "/api/download/" + made[-1], headers={"X-Auth-Token": token})) as r:
+        ck("and arrives complete", r.read() == big)
 
     print("\n### J. a dropped connection loses nothing")
     pg.route("**/api/push*", lambda r: r.abort())

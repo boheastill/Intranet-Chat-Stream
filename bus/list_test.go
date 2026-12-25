@@ -92,20 +92,6 @@ func TestLongTextIsFlaggedAndCutCleanly(t *testing.T) {
 	}
 }
 
-func TestWriteIntoStoreLeavesNoTempFile(t *testing.T) {
-	listStore(t)
-	dst := filepath.Join(filesDir, "1700000000_pc_text.txt")
-	if n, err := writeIntoStore(dst, strings.NewReader("hello")); err != nil || n != 5 {
-		t.Fatalf("write: %d %v", n, err)
-	}
-	if b, _ := os.ReadFile(dst); string(b) != "hello" {
-		t.Errorf("content: %q", b)
-	}
-	if left, _ := os.ReadDir(chunksRoot()); len(left) != 0 {
-		t.Errorf("temp files left behind: %v", left)
-	}
-}
-
 // Messages of the same second keep their places when one of them is pinned.
 func TestListOrderIgnoresThePin(t *testing.T) {
 	listStore(t)

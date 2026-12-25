@@ -224,7 +224,9 @@
             transition: background-color 0.35s ease;
         }
         .message-card.pinned .bubble-content { border-left: 3px solid var(--pin-color); }
-        .bubble-content.is-text { cursor: pointer; }
+        .is-text { cursor: pointer; }
+        /* Kept clear of the file name: a tap here copies, a tap there downloads. */
+        .caption { margin-top: 0.5rem; padding: 0.6rem 0 0.2rem; border-top: 1px solid var(--border-color); }
 
         /* The bubble answers in place, right under the finger. */
         .message-card.copied .bubble-content {
@@ -234,12 +236,12 @@
 
         /* Long texts start folded so one message cannot bury the rest. Copying
            always takes the full text, folded or not. */
-        .bubble-content.folded {
+        .folded {
             position: relative;
             max-height: 15.6em;
             overflow: hidden;
         }
-        .bubble-content.folded::after {
+        .folded::after {
             content: '';
             position: absolute;
             inset: auto 0 0 0;
@@ -247,7 +249,7 @@
             background: linear-gradient(rgba(255, 255, 255, 0), #ffffff);
             pointer-events: none;
         }
-        .message-card.copied .bubble-content.folded::after { display: none; }
+        .message-card.copied .folded::after { display: none; }
 
         .btn-fold {
             display: block;
@@ -315,15 +317,13 @@
             flex: 0 1 auto;
             min-width: 44px;
             min-height: 44px;
-            line-height: 44px;
+            padding: 0.7rem 0;        /* the whole name, on as many lines as it takes */
+            line-height: 1.4;
             margin: -0.3rem 0;
             font-weight: 500;
             font-size: 0.9rem;
             color: var(--text-primary);
             text-decoration: none;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
         }
         .file-size {
             flex-shrink: 0;
@@ -554,7 +554,7 @@
                 border: 1px solid var(--border-color);
                 font-size: 1rem;
             }
-            .bubble-content.folded { max-height: 24em; }
+            .folded { max-height: 24em; }
             .image-preview { height: 240px; }
 
             .input-panel {
@@ -868,7 +868,7 @@
                 key_missing: '(none — the address bar has no ?key=)',
                 invalid_token: 'Invalid access token',
                 short_looks_like_pw: 'This looks like a password. Use the ?key= link to log in with password.',
-                last_sync: 'Last sync', offline: 'Offline — retrying',
+                last_sync: 'Beijing time, last sync', offline: 'Offline — retrying',
                 new_msgs: 'new', copied_n: 'Copied', chars: 'characters',
                 copy_fail: 'Copy failed — press and hold the text to select it',
                 expand: 'Show all', collapse: 'Show less', more: 'More actions',
@@ -904,7 +904,7 @@
                 key_missing: '（空 —— 地址栏里没有 ?key=）',
                 invalid_token: '安全 Token 无效',
                 short_looks_like_pw: '这看起来像是密码。请使用带 ?key= 的链接进行密码登录。',
-                last_sync: '上次同步', offline: '连接断开，正在重连',
+                last_sync: '北京时间 同步于', offline: '连接断开，正在重连',
                 new_msgs: '条新消息', copied_n: '已复制', chars: '字',
                 copy_fail: '复制失败，请长按文字手动选择',
                 expand: '展开全文', collapse: '收起', more: '更多操作',
@@ -1440,7 +1440,7 @@
                 statusText.textContent = t('offline');
             } else if (headers) {
                 const size = name => formatSizeHelper(parseInt(headers.get(name) || '0'));
-                statusText.textContent = `${t('last_sync')} ${new Date().toTimeString().slice(0, 8)} | ${size('X-Quota-Used')} / ${size('X-Quota-Limit')}`;
+                statusText.textContent = `${t('last_sync')} ${beijing(Date.now()).slice(11, 19)} | ${size('X-Quota-Used')} / ${size('X-Quota-Limit')}`;
             }
         }
 
@@ -1584,14 +1584,14 @@
         // The key, not the id: this address must survive a pin or unpin.
         const fileUrl = (m, kind) => `/api/${kind}/${encodeURIComponent(keyOf(m))}?token=${encodeURIComponent(token)}`;
 
-        // The id starts with the send time in seconds. Using that instead of the
-        // server's text shows the time on the clock of the device you are holding.
+        // Everything is stored in UTC and shown in Beijing time, whatever clock or
+        // time zone the device has: a VPN phone set to New York shows the same.
+        const beijing = ms => new Date(ms + 8 * 3600 * 1000).toISOString();   // read it as text only
         function timeLabel(m) {
-            const d = new Date(parseInt(keyOf(m).split('/').pop(), 10) * 1000);
-            if (isNaN(d)) return m.time;
-            const p = n => String(n).padStart(2, '0');
-            const year = d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '-';
-            return `${year}${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+            const sent = Date.parse(m.time);
+            if (isNaN(sent)) return m.time;
+            const at = beijing(sent), thisYear = beijing(Date.now()).slice(0, 5);
+            return at.slice(at.startsWith(thisYear) ? 5 : 0, 16).replace('T', ' ');
         }
 
         function buildCard(m) {
@@ -1602,7 +1602,7 @@
             meta.append(el('span', 'avatar-box', DEVICE_ICON[m.device] || '💻'), el('span', 'bubble-time', timeLabel(m)));
 
             const actions = el('div', 'bubble-actions');
-            if (m.type === 'text') actions.append(actionButton('copy', t('copy')));
+            if (m.content) actions.append(actionButton('copy', t('copy')));
             if (m.type === 'file' || m.truncated) actions.append(actionButton('download', t('download'), 'extra'));
             const more = actionButton('more', '⋯', 'more');
             more.setAttribute('aria-label', t('more'));
@@ -1693,6 +1693,12 @@
             name.download = m.filename;
             row.append(name, el('span', 'file-size', m.size));
             bubble.append(row);
+            if (m.content) {    // what was sent along with the file
+                const caption = el('div', 'caption is-text');
+                addLinked(caption, m.content);
+                caption.title = t('copy_tip');
+                bubble.append(caption);
+            }
             return bubble;
         }
 
@@ -1748,7 +1754,7 @@
         const handSelecting = () => selecting || isSelecting() || performance.now() - dismissedAt < 400;
 
         function toggleFold(card, button) {
-            const folded = card.querySelector('.bubble-content').classList.toggle('folded');
+            const folded = card.querySelector('.is-text').classList.toggle('folded');
             button.textContent = t(folded ? 'expand' : 'collapse');
             if (folded && card.getBoundingClientRect().top < 0) card.scrollIntoView();
         }
@@ -1890,23 +1896,11 @@
         async function sendChunked(file, text, currentDevice, chunkSize = CHUNK_SIZE) {
             try {
                 setProgress(2, t('chunk_mode'));
-                if (text && text.trim()) {   // piggyback text alongside the file
-                    await new Promise((resolve) => {
-                        const fd = new FormData(); fd.append('text', text);
-                        fd.append('device', currentDevice);
-                        const xhr = new XMLHttpRequest();
-                        xhr.open('POST', currentChannel ? `/api/push?channel=${currentChannel}` : '/api/push', true);
-                        xhr.setRequestHeader('X-Auth-Token', token);
-                        xhr.onload = resolve; xhr.onerror = resolve; // best effort; file result is authoritative
-                        xhr.send(fd);
-                    });
-                }
-
                 const channelQs = currentChannel ? `?channel=${encodeURIComponent(currentChannel)}` : '';
                 const initResp = await authedFetch(`/api/push/chunk/init${channelQs}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ filename: file.name, size: file.size, device: currentDevice })
+                    body: JSON.stringify({ filename: file.name, size: file.size, text: text || '', device: currentDevice })
                 });
                 if (!initResp.ok) {
                     throw new Error(friendlyUploadError(initResp.status, '') || `HTTP ${initResp.status}`);
@@ -1932,7 +1926,7 @@
                         if (resp.status !== 200) {
                             throw new Error(friendlyUploadError(resp.status, resp.responseText) || `HTTP ${resp.status}`);
                         }
-                        offset = Number((await resp.json()).written);
+                        offset = Number(JSON.parse(resp.responseText).written);
                         retry = 0;
                     } catch (err) {
                         // Connection-level drops are retried with resume: ask the

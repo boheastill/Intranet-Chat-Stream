@@ -111,7 +111,7 @@ All endpoints require `X-Auth-Token` (except `/api/login`).
 |---|---|---|
 | `/api/list` | GET | Fetch the stream (newest first). Quota usage returned in `X-Quota-Used` / `X-Quota-Limit` headers. Text > 10 KB is cut in list view (and marked `"truncated": true`). Send the `ETag` back as `If-None-Match` and an unchanged list costs an empty `304`. |
 | `/api/thumb/{id}` | GET | Small JPEG preview of an image message; `415` if there is none. |
-| `/api/push` | POST | Multipart form: `text` and/or `file`, optional `device` tag (`pc` / `mobile` / `ai` / `web`). |
+| `/api/push` | POST | One message: a `text`, or a `file` with an optional `text` as its caption. Optional `device` (`pc` / `mobile` / `ai` / `web`) and `channel`. Refuses what it does not understand and answers with what it stored. [How to send](static/help.txt). |
 | `/api/action` | POST | JSON `{"id": "...", "action": "pin" \| "unpin" \| "delete"}`. |
 | `/api/login` | POST | JSON `{"password": "...", "key": "..."}` → returns the token. Rate-limited per IP. |
 | `/api/stream` | GET | SSE feed of new messages. |

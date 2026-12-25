@@ -1,10 +1,10 @@
 package bus
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,7 +20,6 @@ import (
 var maxDirSize int64 = 2 * 1024 * 1024 * 1024 // 2 GB
 
 // channelNameRe bounds channel names to a safe, non-colliding character set.
-// ".chunks" is reserved for in-flight chunked uploads and must stay unreachable.
 var channelNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // Message represents the JSON structure of a file/text bubble in the timeline.
@@ -28,12 +27,12 @@ type Message struct {
 	ID       string `json:"id"`
 	Type     string `json:"type"`
 	Filename string `json:"filename,omitempty"`
-	Content  string `json:"content,omitempty"`
+	Content  string `json:"content,omitempty"` // the text, or the caption of a file
 	// Truncated marks Content as only the first 10 KB; the whole text is at
 	// /api/download/{id}. Clients should test this, not the wording of the notice.
 	Truncated bool   `json:"truncated,omitempty"`
 	Size      string `json:"size,omitempty"`
-	Time      string `json:"time"`
+	Time      string `json:"time"` // UTC, like 2026-12-25T07:22:00Z
 	Pinned    bool   `json:"pinned"`
 	Device    string `json:"device"`
 }
@@ -44,21 +43,20 @@ type ActionPayload struct {
 	Action string `json:"action"` // "pin", "unpin", "delete"
 }
 
-// getChannelDir extracts the channel query param and returns channel name and safe target directory.
-func getChannelDir(r *http.Request) (string, string) {
-	channel := strings.TrimSpace(r.URL.Query().Get("channel"))
-	if channel == "" {
-		return "", filesDir
+// channelDir returns the cleaned channel name and its folder. "" is the main
+// channel. A bad name is an error: falling back to the main channel, as this
+// used to do, put messages where nobody had asked for them.
+func channelDir(name string) (channel, dir string, err error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", filesDir, nil
 	}
-	// Whitelist instead of blacklist: deleting characters made distinct inputs
-	// collapse onto one directory ("a/b" and "ab" both became "ab"), so a typo
-	// could silently read someone else's channel. Reject anything unexpected.
-	// The character whitelist alone still admits ".." and ".", which filepath.Join
-	// would resolve outside files/ — reject any name made only of dots too.
-	if !channelNameRe.MatchString(channel) || strings.Trim(channel, ".") == "" || channel == ".chunks" {
-		return "", filesDir
+	// A leading dot is reserved for the server's own folders (.chunks, .meta),
+	// and refusing it also refuses "." and "..".
+	if !channelNameRe.MatchString(name) || name[0] == '.' {
+		return "", "", fmt.Errorf("bad channel name %q: use 1-64 of A-Z a-z 0-9 . _ - and do not start with a dot", name)
 	}
-	return channel, filepath.Join(filesDir, channel)
+	return name, filepath.Join(filesDir, name), nil
 }
 
 // getSafeFilePath validates and returns a clean, safe path to a file inside files/.
@@ -140,7 +138,7 @@ func parseFilename(filename string, targetDir string) (*Message, error) {
 		return nil, fmt.Errorf("failed to parse timestamp")
 	}
 
-	msg.Time = time.Unix(ts, 0).Format("2006-01-02 15:04:05")
+	msg.Time = time.Unix(ts, 0).UTC().Format(time.RFC3339)
 
 	// Check if there is a device tag
 	origName := rest
@@ -195,6 +193,12 @@ func parseFilename(filename string, targetDir string) (*Message, error) {
 	} else {
 		msg.Type = "file"
 		msg.Filename = origName
+		if data, err := os.ReadFile(metaPath(targetDir, filename)); err == nil {
+			var c caption
+			if json.Unmarshal(data, &c) == nil && c.Filename != "" {
+				msg.Filename, msg.Content = c.Filename, c.Text
+			}
+		}
 		// Get size
 		filePath := filepath.Join(targetDir, filename)
 		info, err := os.Stat(filePath)
@@ -223,19 +227,18 @@ func uniqueTimestamp(dir string, start int64, device, suffix string) int64 {
 	}
 }
 
-// writeIntoStore writes src to dst so that dst only ever appears complete. The
-// list is polled every few seconds: a client that caught a file halfway through
-// being written would show (and, for images, cache) a broken message. The temp
-// file sits in files/.chunks, which the list and the quota both ignore.
-func writeIntoStore(dst string, src io.Reader) (int64, error) {
+// writeTemp writes src to a new file and returns its path and size. Messages are
+// written here first and then moved into place, so the list, which is polled
+// every few seconds, never shows one that is only half there. files/.chunks is
+// ignored by the list and the quota.
+func writeTemp(src io.Reader) (string, int64, error) {
 	if err := os.MkdirAll(chunksRoot(), 0755); err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	tmp, err := os.CreateTemp(chunksRoot(), "push-*")
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
-	defer os.Remove(tmp.Name()) // no-op once renamed
 	n, err := io.Copy(tmp, src)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
@@ -243,10 +246,11 @@ func writeIntoStore(dst string, src io.Reader) (int64, error) {
 	if err == nil {
 		err = os.Chmod(tmp.Name(), 0644) // CreateTemp makes 0600
 	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), dst)
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", 0, err
 	}
-	return n, err
+	return tmp.Name(), n, nil
 }
 
 func formatSize(size int64) string {
@@ -291,7 +295,8 @@ func cleanupOldFiles() {
 		}
 		// Chunked-upload temps are managed by their own janitor (sweepStaleChunks);
 		// never count or roll-delete files of an upload in progress.
-		if strings.Contains(path, ".chunks") {
+		// Captions go when their message goes.
+		if strings.Contains(path, ".chunks") || filepath.Base(filepath.Dir(path)) == ".meta" {
 			return nil
 		}
 		totalSize += info.Size()
@@ -330,6 +335,7 @@ func cleanupOldFiles() {
 
 		if err := os.Remove(f.path); err == nil {
 			totalSize -= f.size
+			removeMeta(filepath.Split(f.path))
 			if rel, err := filepath.Rel(filesDir, f.path); err == nil {
 				removeThumb(filepath.ToSlash(rel))
 			}

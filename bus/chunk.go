@@ -40,12 +40,9 @@ var (
 var chunkIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type chunkSession struct {
-	Filename   string
+	incoming
 	Size       int64
 	Written    int64
-	Device     string
-	Channel    string
-	TargetDir  string
 	TempPath   string
 	LastActive time.Time
 }
@@ -57,18 +54,6 @@ var (
 
 func chunksRoot() string { return filepath.Join(filesDir, ".chunks") }
 
-// sanitizeFilename strips path components and special characters, matching
-// how direct /api/push handles multipart filenames.
-func sanitizeFilename(name string) string {
-	base := filepath.Base(name)
-	reg := regexp.MustCompile(`[^a-zA-Z0-9.-_]`)
-	base = reg.ReplaceAllString(base, "_")
-	if base == "" {
-		return "unnamed_file"
-	}
-	return base
-}
-
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -76,7 +61,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 // handleChunkInit creates an upload slot and its temp file.
-// POST /api/push/chunk/init  {"filename","size","device"?,"channel"?}
+// POST /api/push/chunk/init  {"filename","size","text"?,"device"?,"channel"?}
 func handleChunkInit(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -86,11 +71,12 @@ func handleChunkInit(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Filename string `json:"filename"`
 		Size     int64  `json:"size"`
+		Text     string `json:"text"`
 		Device   string `json:"device"`
 		Channel  string `json:"channel"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil || req.Size <= 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid init payload"})
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil || req.Size <= 0 || req.Filename == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid init payload: needs filename and size. " + helpHint})
 		return
 	}
 	if req.Size > maxFileSize {
@@ -99,9 +85,17 @@ func handleChunkInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	device := req.Device
-	if device != "pc" && device != "mobile" && device != "ai" && device != "web" {
-		device = "pc"
+	if req.Channel == "" {
+		req.Channel = r.URL.Query().Get("channel")
+	}
+	in := incoming{Device: cleanDevice(req.Device), Filename: req.Filename, Text: req.Text}
+	var err error
+	if in.Channel, in.Dir, err = channelDir(req.Channel); err == nil {
+		err = in.check()
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
 	}
 
 	buf := make([]byte, 16)
@@ -111,11 +105,6 @@ func handleChunkInit(w http.ResponseWriter, r *http.Request) {
 	}
 	id := hex.EncodeToString(buf)
 
-	channel, targetDir := getChannelDir(r)
-	if channel != "" {
-		os.MkdirAll(targetDir, 0755)
-	}
-
 	dir := filepath.Join(chunksRoot(), id)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "temp dir creation failed"})
@@ -123,12 +112,9 @@ func handleChunkInit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sess := &chunkSession{
-		Filename:  filepath.Base(req.Filename),
-		Size:      req.Size,
-		Device:    device,
-		Channel:   channel,
-		TargetDir: targetDir,
-		TempPath:  filepath.Join(dir, "data.bin"),
+		incoming: in,
+		Size:     req.Size,
+		TempPath: filepath.Join(dir, "data.bin"),
 	}
 	now := time.Now()
 	sess.LastActive = now
@@ -303,30 +289,7 @@ func handleChunkComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	origFilename := sanitizeFilename(sess.Filename)
-	ts := uniqueTimestamp(sess.TargetDir, time.Now().Unix(), sess.Device, origFilename)
-	filename := fmt.Sprintf("%d_%s_%s", ts, sess.Device, origFilename)
-	finalPath := filepath.Join(sess.TargetDir, filename)
-
-	if err := os.Rename(sess.TempPath, finalPath); err != nil {
-		log.Printf("CHUNK COMPLETE failed to promote id=%s: %v", req.ID, err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to finalize file"})
-		return
-	}
-
-	id := filename
-	if sess.Channel != "" {
-		id = sess.Channel + "/" + id
-	}
-	log.Printf("[%s] CHUNK COMPLETE: device=%s, id=%s, size=%s", getClientIP(r), sess.Device, id, formatSize(sess.Size))
-
-	go cleanupOldFiles()
-	warmThumb(id)
-
-	eventPayload := fmt.Sprintf("data: {\"event\":\"new_msg\",\"channel\":\"%s\",\"id\":\"%s\"}\n\n", sess.Channel, id)
-	broadcaster.Broadcast(sess.Channel, eventPayload)
-
-	writeJSON(w, http.StatusCreated, map[string]string{"status": "success", "id": id})
+	sess.deliver(w, r, sess.TempPath, sess.Size)
 }
 
 // sweepStaleChunks drops idle sessions and orphaned temp dirs (server restarts

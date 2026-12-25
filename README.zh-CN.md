@@ -18,8 +18,7 @@ ICS-Core 是一个超轻量级、零数据库（DB-Less）、面向“人机协�
     *   **为小屏手机设计**（以 iPhone SE 为准）：顶栏和输入框各占一行，其余全给消息。点一下消息就复制全文，网址就是链接，长文自动折叠。
     *   **看的时候不会跳**：往下翻看时来了新消息，只在顶部提示“↑ n 条新消息”，点一下才过去。
     *   **多文件无缝秒传**：深度整合系统文件管理器，支持多文件并发选择并自动上传，告别多余的“确认”点击。
-*   **AI Pipeline (智能管道 / Go，内置)**：与 Message Bus 同进程运行的被动消费者。它监听消息流，文字消息（文件内容永远不会发给 AI）命中触发词（`@ds`/`@mi`/`@ag`/`@cc`）时路由到对应 AI 后端（DeepSeek / 小米 MiMo），把回复以 `device=ai` 推回流。触发词路由表见 `ai/router.go`。
-*   **Consumers (智能消费者 / Python/JS)**：您的本地 AI 自动化 Agent（如任务抓取、通知推送脚本）。通过标准的 API Header Token 进行鉴权消费，与核心服务彻底解耦。
+*   **Consumers (智能消费者 / Python/JS)**：您的本地 AI 自动化 Agent（如任务抓取、通知推送脚本）。通过标准的 API Header Token 进行鉴权消费，与核心服务彻底解耦。核心不解读消息内容，也不联系任何第三方；群聊、黑板、报警、AI 对话都在外面用消息、文件、通道和“等新消息”拼出来。
 
 ---
 
@@ -27,7 +26,7 @@ ICS-Core 是一个超轻量级、零数据库（DB-Less）、面向“人机协�
 
 ```text
 ics-core/                 # Go module `ics`
-├── main.go               # 启动装配：加载配置 → 启动 pipeline → 运行 bus
+├── main.go               # 启动：加载配置 → 运行 bus
 ├── bus/                  # Message Bus（核心）：REST + SSE HTTP 服务、文件存储、鉴权
 │   ├── server.go         #   Run/路由/中间件/静态文件
 │   ├── handlers.go       #   list/push/action/stream/download/login
@@ -37,10 +36,8 @@ ics-core/                 # Go module `ics`
 │   ├── config.go         #   Config 加载/生成
 │   ├── broadcaster.go    #   SSE 广播
 │   └── auth.go           #   Token 中间件 + 登录指数退避
-├── pipeline/             # Pipeline（核心）：SSE 消费 → 触发词路由 → AI → 回复
-│   └── pipeline.go
-├── ai/                   # AI Backend 接口 + Template + DeepSeek + MiMo + router(触发词路由表)
-├── knowledge/            # 文件级知识库（关键词检索）
+├── cli/ics-line.mjs      # 让不同厂家、不同机器的 AI 在一个通道上直接对话
+├── mcp/server.py         # 给 AI 用的 MCP server
 ├── static/
 │   ├── index.html        # 单页 Web 前端：无框架、不请求任何第三方
 │   ├── manifest.json     # 添加到主屏幕时的名称与图标
@@ -169,7 +166,7 @@ Windows 上在 Git Bash 里运行。
 
 ### 6.2 `POST /api/push` (投送文本/文件)
 *   **请求 Header**：`X-Auth-Token: [您的密钥]`
-*   **一次 push = 一条消息**：`text`(文字)，或 `file`(文件)加可选的 `text`(说明)；另有可选的 `device`、`channel`。看不懂的请求一律拒绝并说明原因。
+*   **一次 push = 一条消息**：`text`(文字)，或 `file`(文件)加可选的 `text`(说明)；另有可选的 `from`(谁发的)、`device`、`channel`。看不懂的请求一律拒绝并说明原因。
 *   **发送方请看** [static/help.txt](static/help.txt)；规则与回执格式见 [docs/API.md](docs/API.md) 第 3 节。
 
 ### 6.3 `POST /api/login` (密保密码登录)

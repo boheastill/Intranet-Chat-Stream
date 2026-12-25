@@ -89,6 +89,7 @@ Exposed tools: `push_message`, `push_file`, `list_messages`, `read_message`, `sa
 
 What has to stay true:
 
+- **It carries things, it does not understand them.** Anybody or anything hands a message or a file to somebody else, and it arrives unchanged. That is all ICS is for. Before adding to it, two questions: would a completely different business need this as well? Can it not be put together from what is there (message, file, channel, `from`, `after` + `wait`, pin)? Two times yes, or it is a client and lives elsewhere. Groups, roles, tasks, read marks and AI models are clients. A built-in AI robot once lived here and was thrown out: nobody used it, and "@mi" in an e-mail address was enough to send a text to a provider.
 - **Simple.** One Go binary, files instead of a database, one HTML page without a framework and without requests to third parties. Prefer removing something to adding an option.
 - **What is sent is what is seen.** A push arrives as it was meant, as one message, or it is refused in words. Never accept something and store it differently. `bus/push_test.go` lists the ways senders get it wrong.
 - **One stream.** People read the main channel and search it; there is no channel menu. Channels are for programs, and nobody sees what is sent there: an alert belongs in the main channel.
@@ -102,7 +103,7 @@ Lessons that cost time once already:
 - iOS swallows the first tap on anything whose `:hover` rule reveals a control. Keep `:hover` inside `@media (hover: hover) and (pointer: fine)`.
 - No touch, pointer or wheel listeners on the list: they can hold up scrolling.
 - The list shows thumbnails and the first 10 KB of a text. Never load originals there.
-- Uploaded files are untrusted: never render them, never let decoding one take the process down, never send them to an AI provider.
+- Uploaded files are untrusted: never render them, never let decoding one take the process down.
 - Every answer that needs a token is `Cache-Control: private` or `no-cache`. With `public` the CDN handed out pictures without a token, even deleted ones.
 - Message IDs are plain ASCII. Real names and captions live in `files/[channel/].meta/<id>.json`; back them up together.
 - The server has less than 500 MB of memory and shares it. Decode one picture at a time.

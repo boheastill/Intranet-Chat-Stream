@@ -35,6 +35,7 @@ type Message struct {
 	Time      string `json:"time"` // UTC, like 2026-12-25T07:22:00Z
 	Pinned    bool   `json:"pinned"`
 	Device    string `json:"device"`
+	From      string `json:"from,omitempty"` // the name the sender gave itself
 }
 
 // ActionPayload is the JSON structure for pin/unpin/delete operations.
@@ -149,6 +150,12 @@ func parseFilename(filename string, targetDir string) (*Message, error) {
 		}
 	}
 
+	var extra caption
+	if data, err := os.ReadFile(metaPath(targetDir, filename)); err == nil {
+		json.Unmarshal(data, &extra) // damaged: the message is shown without it
+	}
+	msg.From = extra.From
+
 	if origName == "text.txt" {
 		msg.Type = "text"
 		filePath := filepath.Join(targetDir, filename)
@@ -193,11 +200,8 @@ func parseFilename(filename string, targetDir string) (*Message, error) {
 	} else {
 		msg.Type = "file"
 		msg.Filename = origName
-		if data, err := os.ReadFile(metaPath(targetDir, filename)); err == nil {
-			var c caption
-			if json.Unmarshal(data, &c) == nil && c.Filename != "" {
-				msg.Filename, msg.Content = c.Filename, c.Text
-			}
+		if extra.Filename != "" {
+			msg.Filename, msg.Content = extra.Filename, extra.Text
 		}
 		// Get size
 		filePath := filepath.Join(targetDir, filename)

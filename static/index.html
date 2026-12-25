@@ -307,7 +307,17 @@
            that reveals a button, and the tap itself is lost. */
         .btn-action.extra { display: none; }
         .message-card.open .btn-action.extra { display: block; }
-        .message-card.open .bubble-time { display: none; }
+        .message-card.open .bubble-time, .message-card.open .bubble-from { display: none; }
+
+        .bubble-from {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+        .bubble-time { flex-shrink: 0; }
 
         /* ---- Files and pictures ---- */
         /* The shape says what a message is and what a tap does: plain text copies,
@@ -633,7 +643,7 @@
             .message-card:focus-within .bubble-actions { opacity: 1; }
             .btn-action.extra { display: block; }
             .btn-action.more { display: none; }
-            .message-card.open .bubble-time { display: inline; }
+            .message-card.open .bubble-time, .message-card.open .bubble-from { display: inline; }
             .btn-action { min-height: 28px; margin: 0; border-radius: 0.3rem; }
             .btn-action:hover, .header-btn:hover { color: var(--text-primary); background: rgba(0, 0, 0, 0.05); }
             .btn-action.delete-btn:hover { color: #c53030; }
@@ -1489,13 +1499,13 @@
         });
 
         // Search looks through every message, not just those on the page: all words
-        // must occur in its text or filename, in any order.
+        // must occur in its sender, text or filename, in any order.
         let query = '';
         const matching = () => {
             const words = query.toLowerCase().split(/\s+/).filter(Boolean);
             if (!words.length) return list;
             return list.filter(m => {
-                const text = `${m.filename || ''}\n${m.content || ''}`.toLowerCase();
+                const text = `${m.from || ''}\n${m.filename || ''}\n${m.content || ''}`.toLowerCase();
                 return words.every(w => text.includes(w));
             });
         };
@@ -1631,7 +1641,9 @@
             card.msg = m;
 
             const meta = el('div', 'bubble-meta');
-            meta.append(el('span', 'avatar-box', DEVICE_ICON[m.device] || '💻'), el('span', 'bubble-time', timeLabel(m)));
+            meta.append(el('span', 'avatar-box', DEVICE_ICON[m.device] || '💻'));
+            if (m.from) meta.append(el('span', 'bubble-from', m.from));
+            meta.append(el('span', 'bubble-time', timeLabel(m)));
 
             const actions = el('div', 'bubble-actions');
             if (m.content) actions.append(actionButton('copy', t(m.type === 'file' ? 'copy_caption' : 'copy')));

@@ -42,9 +42,10 @@ Web UI 对 >90MB 文件自动切分片(8MB/片),失败自动断点续传;API 调
 **发送方只需看 [`static/help.txt`](../static/help.txt)**(线上 `GET /static/help.txt`,不需要 token),那里的命令在各种终端里都能照抄。这里只写规则:
 
 - **一次 push = 一条消息**。`file` 和 `text` 一起发时,`text` 是这个文件的说明,显示在同一张卡片里
-- 字段只有 `text`、`file`、`device`、`channel`。写错字段名、一次发两个文件、文字不是 UTF-8、channel 名不合法:一律 `400`,什么都不存,并说明怎么改
+- 字段只有 `text`、`file`、`from`、`device`、`channel`。写错字段名、一次发两个文件、文字不是 UTF-8、channel 名不合法:一律 `400`,什么都不存,并说明怎么改
 - 接受 multipart、urlencoded;只发文字时也可以用 JSON
 - 文件名原样保留(中文、空格、长名都行)。消息 ID 里的名字只用安全字符,**不是**给人看的名字
+- `from`:发送者自己报的名字(人、AI、脚本都行),一行,最多 40 个字,显示在消息上方。只是自称,不能当身份证明。正文里不用再写名字
 - `device`:`ai` / `pc` / `mobile` / `web`,其他值当作 `pc`(只影响图标)
 - `channel`:可放 URL 或表单里;`[A-Za-z0-9._-]`,1–64 个字符,不能以点开头;不存在会自动创建并在回执里提醒
 
@@ -59,7 +60,7 @@ Web UI 对 >90MB 文件自动切分片(8MB/片),失败自动断点续传;API 调
 
 ## 4. 存储
 
-`files/[channel/]<unix秒>_<device>_<安全名>`;原名和说明在同目录的 `.meta/<id>.json`(需要时才有)。备份时两者一起备份。
+`files/[channel/]<unix秒>_<device>_<安全名>`;原名、说明、发送者在同目录的 `.meta/<id>.json`(需要时才有)。备份时两者一起备份。
 
 ## 5. 列出与读取
 
@@ -107,5 +108,5 @@ data: {"event":"new_msg","channel":"<channel>","id":"<id>"}
 ## 9. 注意
 
 - 存储为扁平文件(`files/`),滚动配额(默认 2 GB,线上 10 GB),删最旧未 pin 消息
-- AI pipeline 会消费带触发 token(`@ds`/`@mi`/...)的**文字**消息——**纯系统通知类消息不要带这些 token**(或用 `device=ai`),避免误触发 AI 回复。文件内容不会被读取,也不会发给 AI
+- 服务端不解读消息内容,也不会把内容发给任何第三方
 - Windows 终端会把中文参数弄成乱码或问号:正文先存成 UTF-8 文件,再用 `-F "text=<message.txt"` 发

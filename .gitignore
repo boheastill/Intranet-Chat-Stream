@@ -13,8 +13,6 @@
 /files/
 /thumbs/
 /config.json
-/pipeline.seen.json
-/pipeline.knowledge.json
 
 # IDE configurations
 .idea/

@@ -317,3 +317,56 @@ func TestWaitForTheNextMessage(t *testing.T) {
 		}
 	}
 }
+
+// Who sent it is a field of its own, not a habit of writing it into the text.
+func TestFromIsKept(t *testing.T) {
+	listStore(t)
+	push := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/push", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		handlePush(w, r)
+		return w
+	}
+	w := push(`{"text":"够不够？","device":"ai","from":" 商务 A "}`)
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"from":"商务 A"`) {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := push(`{"text":"no name"}`); w.Code != 201 || strings.Contains(w.Body.String(), "from") {
+		t.Fatal(w.Code, w.Body)
+	}
+	m := listed(t, "")
+	if len(m) != 2 || m[0].From != "" || m[1].From != "商务 A" || m[1].Content != "够不够？" || m[1].Type != "text" {
+		t.Fatalf("%+v", m)
+	}
+
+	// It stays through a pin and goes with the message.
+	act := func(action, id string) {
+		w := httptest.NewRecorder()
+		handleAction(w, httptest.NewRequest("POST", "/api/action", strings.NewReader(`{"id":"`+id+`","action":"`+action+`"}`)))
+		if w.Code != 200 {
+			t.Fatal(action, w.Code, w.Body)
+		}
+	}
+	act("pin", m[1].ID)
+	for _, x := range listed(t, "") {
+		if x.Pinned {
+			if x.From != "商务 A" {
+				t.Errorf("a pinned message lost its sender: %+v", x)
+			}
+			act("delete", x.ID)
+		}
+	}
+	if left, _ := os.ReadDir(filepath.Join(filesDir, ".meta")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+
+	for _, bad := range []string{`two\nlines`, strings.Repeat("长", maxFromChars+1)} {
+		if w := push(`{"text":"x","from":"` + bad + `"}`); w.Code != 400 {
+			t.Errorf("from %q: want 400, got %d", bad, w.Code)
+		}
+	}
+	if w := push(`{"text":"x","from":"` + strings.Repeat("长", maxFromChars) + `"}`); w.Code != 201 {
+		t.Error(w.Code, w.Body)
+	}
+}

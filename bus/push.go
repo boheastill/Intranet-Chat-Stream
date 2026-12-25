@@ -33,6 +33,8 @@ const (
 
 	// Longer than this and a text is a message of its own, not a caption.
 	maxCaptionBytes = 10 * 1024
+
+	maxFromChars = 40
 )
 
 var (
@@ -53,6 +55,7 @@ var (
 // incoming is one message on its way into the store.
 type incoming struct {
 	Device   string
+	From     string // who says so: a person, a program, an AI. Not proof.
 	Channel  string
 	Dir      string
 	Filename string // as the sender gave it; empty for a text message
@@ -62,8 +65,9 @@ type incoming struct {
 // caption is what the name on disk cannot hold. It is kept next to the
 // messages, in .meta/<id>.json, and only when there is something to keep.
 type caption struct {
-	Filename string `json:"filename"`
-	Text     string `json:"text,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	Text     string `json:"text,omitempty"` // of a file; a text message is its own file
+	From     string `json:"from,omitempty"`
 }
 
 func metaPath(dir, name string) string {
@@ -117,6 +121,10 @@ func diskName(name string) string {
 
 // check refuses what would arrive differently from how it was meant.
 func (in *incoming) check() error {
+	in.From = strings.TrimSpace(in.From)
+	if !utf8.ValidString(in.From) || strings.ContainsFunc(in.From, unicode.IsControl) || utf8.RuneCountInString(in.From) > maxFromChars {
+		return fmt.Errorf("\"from\" is the name of the sender: one line of UTF-8, at most %d characters", maxFromChars)
+	}
 	if !utf8.ValidString(in.Text) || !utf8.ValidString(in.Filename) {
 		return errors.New("the text or the filename is not valid UTF-8 and would arrive garbled. Save the text as a UTF-8 file and send that: curl -F \"text=<message.txt\"")
 	}
@@ -132,7 +140,7 @@ func (in *incoming) check() error {
 // put stores the message whose bytes are in the file tmp, and returns its ID.
 func (in *incoming) put(tmp string) (string, error) {
 	suffix := "text.txt"
-	var meta []byte
+	extra := caption{From: in.From}
 	if in.Filename != "" {
 		in.Filename = cleanFilename(in.Filename)
 		suffix = diskName(in.Filename)
@@ -140,7 +148,7 @@ func (in *incoming) put(tmp string) (string, error) {
 			in.Text = ""
 		}
 		if suffix != in.Filename || in.Text != "" {
-			meta, _ = json.Marshal(caption{in.Filename, in.Text})
+			extra.Filename, extra.Text = in.Filename, in.Text
 		}
 	}
 
@@ -152,7 +160,8 @@ func (in *incoming) put(tmp string) (string, error) {
 	ts := uniqueTimestamp(in.Dir, max(time.Now().Unix(), lastTS[in.Dir]+1), in.Device, suffix)
 	lastTS[in.Dir] = ts
 	name := fmt.Sprintf("%d_%s_%s", ts, in.Device, suffix)
-	if meta != nil {
+	if extra != (caption{}) {
+		meta, _ := json.Marshal(extra)
 		// Before the message itself, so nobody ever sees it without its name.
 		if err := os.MkdirAll(filepath.Join(in.Dir, ".meta"), 0755); err != nil {
 			return "", err
@@ -183,6 +192,7 @@ type receipt struct {
 	Bytes    int64  `json:"bytes"`
 	Channel  string `json:"channel"`
 	Device   string `json:"device"`
+	From     string `json:"from,omitempty"`
 	Warning  string `json:"warning,omitempty"`
 }
 
@@ -204,7 +214,7 @@ func (in *incoming) deliver(w http.ResponseWriter, r *http.Request, tmp string, 
 	broadcaster.Broadcast(in.Channel, fmt.Sprintf("data: {\"event\":\"new_msg\",\"channel\":\"%s\",\"id\":\"%s\"}\n\n", in.Channel, id))
 
 	a := receipt{Status: "success", ID: id, Type: "text", Filename: in.Filename, Text: in.Text,
-		Chars: utf8.RuneCountInString(in.Text), Bytes: size, Channel: in.Channel, Device: in.Device}
+		Chars: utf8.RuneCountInString(in.Text), Bytes: size, Channel: in.Channel, Device: in.Device, From: in.From}
 	if in.Filename != "" {
 		a.Type = "file"
 	}
@@ -212,7 +222,7 @@ func (in *incoming) deliver(w http.ResponseWriter, r *http.Request, tmp string, 
 		a.Text = string([]rune(a.Text)[:200]) + "…"
 	}
 	var warnings []string
-	if lostTextRe.MatchString(in.Text + "\n" + in.Filename) {
+	if lostTextRe.MatchString(in.Text + "\n" + in.Filename + "\n" + in.From) {
 		warnings = append(warnings, "there is a run of question marks in it. If you did not write those, your shell replaced characters it could not encode: delete this message and send the text from a UTF-8 file")
 	}
 	if newChannel {
@@ -264,14 +274,14 @@ func readPush(r *http.Request) (*incoming, *multipart.FileHeader, error) {
 	}
 	for key := range fields {
 		switch key {
-		case "text", "device", "channel", "token":
+		case "text", "from", "device", "channel", "token":
 		case "file":
 			return nil, nil, errors.New("\"file\" came as a text, not as a file. With curl write file=@path, with the @")
 		default:
 			if len(key) > 40 {
 				key = strings.ToValidUTF8(key[:40], "") + "…"
 			}
-			return nil, nil, fmt.Errorf("unknown field %q. The fields are text, file, device, channel", key)
+			return nil, nil, fmt.Errorf("unknown field %q. The fields are text, file, from, device, channel", key)
 		}
 	}
 
@@ -288,7 +298,7 @@ func readPush(r *http.Request) (*incoming, *multipart.FileHeader, error) {
 		}
 	}
 
-	in := &incoming{Device: cleanDevice(fields["device"]), Text: fields["text"]}
+	in := &incoming{Device: cleanDevice(fields["device"]), From: fields["from"], Text: fields["text"]}
 	if file != nil {
 		in.Filename = file.Filename
 	}

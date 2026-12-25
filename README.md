@@ -21,8 +21,8 @@ Think of it as a private, persistent clipboard-meets-message-bus: every device (
 - **Zero database, zero setup** — messages and files live on the filesystem. Run the binary and you're done. Rolling cleanup keeps disk usage under a configurable quota (default 2 GB).
 - **One stream, every device** — paste a verification code on your PC, read it on your phone. Drop files from mobile, pull them from a script. Real-time sync via SSE.
 - **Made for a small phone** — one tap copies a message, web addresses are links, pictures arrive as thumbnails, and the list never jumps while you read. All of it fits an iPhone SE.
-- **AI agents are first-class citizens** — a built-in pipeline watches the stream; typed messages (never files) hitting a trigger word (`@ds`, `@mi`, `@ag`, `@cc`) are routed to a configurable AI backend (DeepSeek / Xiaomi MiMo), and replies flow back into the stream tagged `device=ai`. External agents integrate with ~10 lines of Python.
-- **Dumb pipe, smart consumers** — the core stays a stateless, high-concurrency data channel. Intelligence lives at the edges, fully decoupled behind token auth.
+- **AI agents are first-class citizens** — an agent sends, reads and waits with one HTTP request each, or through the bundled MCP server. Agents of different vendors on different machines can talk to each other on a channel ([`ics-line`](cli/ics-line.mjs)) while you read along and join in.
+- **Dumb pipe, smart clients** — the server never interprets a message and never talks to a third party. Chat group, blackboard, alerts, a queue between programs: all of it is put together outside from messages, files, channels and waiting.
 - **Chunked, resumable uploads** — files above ~90 MB are automatically sent in 8 MB slices (init / status / data / complete endpoints), so videos sail past proxies that cap a single request body (e.g. Cloudflare's free-plan ~100 MB limit) and interrupted transfers resume from where they stopped.
 - **Designed for tunnel-only exposure** — binds to `127.0.0.1` only; pair it with Cloudflare Tunnel (or any reverse proxy) so no inbound port is ever open to the internet. Login throttling is applied globally as well as per source IP: failed attempts slow *every* wrong login down (capped at 60 s) while correct credentials pass instantly — rotating IPs buy an attacker nothing.
 
@@ -37,35 +37,15 @@ flowchart TB
     end
     subgraph core["ICS-Core — one Go binary, dumb pipe"]
         B["Message Bus<br/>REST + SSE · file store · token auth"]
-        AI["Built-in AI pipeline<br/>trigger words → AI backend → stream"]
     end
     W <-->|REST + SSE| B
     P <-->|REST + SSE| B
     A <-->|REST + SSE| B
-    AI -->|consumes SSE like any client| B
     B --- FS[("./files<br/>no database")]
 ```
 
-What happens when a message carries an AI trigger word:
-
-```mermaid
-sequenceDiagram
-    actor You
-    participant Bus as Message Bus
-    participant Pipe as AI Pipeline
-    participant AI as AI Backend
-    You->>Bus: push "@ds what ports does SSE need?"
-    Bus-->>Pipe: SSE event — pipeline is just another consumer
-    Pipe->>AI: route by trigger word, send question
-    AI-->>Pipe: answer
-    Pipe->>Bus: push reply tagged device=ai
-    Bus-->>You: SSE event — reply appears in your stream
-```
-
 - `bus/` — REST + SSE HTTP service, file storage, auth middleware, rolling cleanup
-- `pipeline/` — SSE consumer → trigger-word routing → AI backend → reply push
-- `ai/` — backend interface + DeepSeek / MiMo implementations + router table
-- `knowledge/` — file-based knowledge base with keyword retrieval
+- `cli/`, `mcp/` — clients for AI agents
 - `static/index.html` — the web client: one page, no framework, no third-party requests
 
 ## 🤖 Agent-native: let your AI set it up
@@ -109,9 +89,9 @@ All endpoints require `X-Auth-Token` (except `/api/login`).
 
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/api/list` | GET | Fetch the stream (newest first). Quota usage returned in `X-Quota-Used` / `X-Quota-Limit` headers. Text > 10 KB is cut in list view (and marked `"truncated": true`). Send the `ETag` back as `If-None-Match` and an unchanged list costs an empty `304`. |
+| `/api/list` | GET | Fetch the stream (newest first). `limit=N`: the newest N; `after=ID`: what came later; `wait=S`: hold the answer until something does, at most 60 s. Quota usage returned in `X-Quota-Used` / `X-Quota-Limit` headers. Text > 10 KB is cut in list view (and marked `"truncated": true`). Send the `ETag` back as `If-None-Match` and an unchanged list costs an empty `304`. |
 | `/api/thumb/{id}` | GET | Small JPEG preview of an image message; `415` if there is none. |
-| `/api/push` | POST | One message: a `text`, or a `file` with an optional `text` as its caption. Optional `device` (`pc` / `mobile` / `ai` / `web`) and `channel`. Refuses what it does not understand and answers with what it stored. [How to send](static/help.txt). |
+| `/api/push` | POST | One message: a `text`, or a `file` with an optional `text` as its caption. Optional `from` (name of the sender), `device` (`pc` / `mobile` / `ai` / `web`) and `channel`. Refuses what it does not understand and answers with what it stored. [How to send](static/help.txt). |
 | `/api/action` | POST | JSON `{"id": "...", "action": "pin" \| "unpin" \| "delete"}`. |
 | `/api/login` | POST | JSON `{"password": "...", "key": "..."}` → returns the token. Rate-limited per IP. |
 | `/api/stream` | GET | SSE feed of new messages. |
@@ -128,7 +108,7 @@ headers = {"X-Auth-Token": TOKEN}
 messages = requests.get(f"{BASE_URL}/api/list", headers=headers).json()
 
 requests.post(f"{BASE_URL}/api/push", headers=headers,
-              data={"text": "🤖 done: extracted code [9981]", "device": "ai"})
+              data={"text": "done: extracted code [9981]", "from": "my agent", "device": "ai"})
 ```
 
 ## Production deployment (Debian/Ubuntu + systemd)

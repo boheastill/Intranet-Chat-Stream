@@ -300,6 +300,20 @@ with sync_playwright() as p:
     made.append(pg.evaluate("() => list[0].id"))
     ck("typing does not zoom the page", pg.evaluate("() => parseFloat(getComputedStyle(document.getElementById('search')).fontSize)") >= 16)
 
+    print("\n### N. who sent it")
+    name = "一个名字特别特别长的自动备份脚本带着三十多个字看看会不会挤坏"
+    for n in (name, "商务"):
+        r = urllib.request.Request(BASE + "/api/push", json.dumps({"text": f"署名测试 {n[:2]}", "from": n, "device": "ai"}).encode(),
+                                   {"X-Auth-Token": token, "Content-Type": "application/json"})
+        made.append(json.load(urllib.request.urlopen(r))["id"])
+    pg.wait_for_function("() => document.querySelectorAll('.bubble-from').length >= 2", timeout=9000)
+    ck("the name is above the message", pg.locator(".bubble-from").first.inner_text() == "商务")
+    ck("a long name does not push the buttons out", pg.evaluate("""() => { const c = document.querySelectorAll('.message-card')[1], m = c.querySelector('.more').getBoundingClientRect();
+        const t = c.querySelector('.bubble-time'); return m.right <= innerWidth && t.scrollWidth <= t.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth }"""))
+    pg.fill("#search", "商务")
+    ck("search finds the sender", pg.locator(".message-card").count() == 1)
+    pg.fill("#search", "")
+
     print("\n### I. pin and delete")
     pg.evaluate("() => window.scrollTo(0, 0)")
     pg.wait_for_timeout(200)
@@ -354,7 +368,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(200)
     ck("retrying by hand keeps the notice until it works", pg.locator("#pill.error").is_visible())
     pg.unroute("**/api/list*")
-    pg.wait_for_selector("#pill", state="hidden", timeout=8000)
+    pg.wait_for_selector("#pill.error", state="hidden", timeout=8000)
     ck("and clears by itself", True)
 
     ck("no JS errors", not errs, errs[:5])

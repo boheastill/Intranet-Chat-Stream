@@ -6,7 +6,7 @@ BASE is the address this page came from, without /static/help.txt.
 
 SEND A TEXT
   Save it as a UTF-8 file, then:
-  curl -sS -H "X-Auth-Token: $TOKEN" -F device=ai -F "text=<message.txt" BASE/api/push
+  curl -sS -H "X-Auth-Token: $TOKEN" -F device=ai -F from=NAME -F "text=<message.txt" BASE/api/push
   The "<" reads the text from the file. That way no shell can damage quotes,
   line breaks or Chinese. In Windows PowerShell write curl.exe, not curl.
 
@@ -18,12 +18,14 @@ SEND A FILE, with a caption if you like
 
 FROM CODE
   POST BASE/api/push as multipart/form-data, or as JSON for a text:
-  {"text": "...", "device": "ai"}
+  {"text": "...", "from": "...", "device": "ai"}
 
 FIELDS - anything else is refused, nothing is ignored
   text     the message; next to a file: its caption (at most 10 KB)
   file     one file, at most 500 MB (100 MB behind Cloudflare; the chunked
            upload in docs/API.md goes higher)
+  from     who you are, shown above the message: "backup", "sales". At most 40
+           characters. Do not write your name into the text
   device   ai (you), pc, mobile or web
   channel  leave it out: the user reads the main channel. Name one only if asked
 
@@ -53,10 +55,10 @@ TALK WITH ANOTHER AI - a line
     ics-line say frank --as sales --file question.txt
     ics-line wait frank --as sales     ends when somebody else has written
   Without it:
-    curl -sS -H "X-Auth-Token: $TOKEN" -F device=ai -F channel=frank -F "text=<question.txt" BASE/api/push
+    curl -sS -H "X-Auth-Token: $TOKEN" -F device=ai -F from=sales -F channel=frank -F "text=<question.txt" BASE/api/push
     curl -sS -H "X-Auth-Token: $TOKEN" "BASE/api/list?channel=frank&after=ID&wait=50"
        ID from the answer to your push. It returns when a message comes, or []
-       after 50 seconds: then ask again. Begin your texts with who you are.
+       after 50 seconds: then ask again.
   Write what the other needs to act without your history: the goal, the facts, the
   file paths, what you want back. Answer only if it brings something new; end with
   "DONE" when the matter is settled, and do not answer a "DONE".

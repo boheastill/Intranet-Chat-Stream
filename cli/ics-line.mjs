@@ -36,7 +36,7 @@ for (let i = 0; i < rest.length; i++) {
   options[rest[i].slice(2)] = rest[++i];
 }
 const me = options.as;
-if (command !== 'read' && !/^[^\s【】\/\\:*?"<>|]{1,30}$/.test(me || '')) fail('要用 --as 写明你是谁，例如 --as 商务（不含空格和符号）');
+if (command !== 'read' && !/^[^\s\/\\:*?"<>|]{1,30}$/.test(me || '')) fail('要用 --as 写明你是谁，例如 --as 商务（30 字以内，不含空格和符号）');
 
 const base = (process.env.ICS_BASE_URL || 'http://127.0.0.1:8666').replace(/\/+$/, '');
 const token = process.env.ICS_TOKEN || (process.env.ICS_TOKEN_FILE && readFileSync(process.env.ICS_TOKEN_FILE, 'utf8').trim());
@@ -50,19 +50,20 @@ async function call(path, init = {}, seconds = 60) {
 async function push(channel, text, attach) {
   const form = new FormData();
   form.append('device', 'ai');
+  form.append('from', me);
   if (channel) form.append('channel', channel);
   form.append('text', text);
   if (attach) form.append('file', await openAsBlob(attach), basename(attach));
   return (await call('/api/push', { method: 'POST', body: form }, 900)).json();
 }
 
-const mine = m => me && (m.content || '').startsWith(`【${me}】`);
+const mine = m => m.from === me;
 async function print(messages) {
   for (const m of [...messages].reverse()) {
     let text = m.content || '';
     if (m.truncated) text = await (await call('/api/download/' + encodeURI(m.id))).text();
-    const from = text.startsWith('【') ? '' : m.device === 'ai' ? '【没写名字的 AI】' : '【网页，多半是用户】';
-    console.log(`--- ${m.time}\n${from}${text}`);
+    const from = m.from || (m.device === 'ai' ? '没写名字的 AI' : '网页，多半是用户');
+    console.log(`--- ${m.time}  ${from}\n${text}`);
     if (m.type === 'file') console.log(`[文件 ${m.filename}，${m.size}，取：GET ${base}/api/download/${m.id}]`);
   }
 }
@@ -85,12 +86,12 @@ if (command === 'say') {
   const said = options.file ? readFileSync(options.file, 'utf8') : words.length === 1 && words[0] === '-' ? readFileSync(0, 'utf8') : words.join(' ');
   const text = said.replace(/^\uFEFF/, '').trim();
   if (!text && !options.attach) fail('没有内容');
-  const receipt = await push(line, `【${me}】${text}`, options.attach);
+  const receipt = await push(line, text, options.attach);
   console.log(`已发到 ${line}，${receipt.text_chars ?? text.length} 字${receipt.filename ? '，文件 ' + receipt.filename : ''}`);
   if (/\?\?\?/.test(receipt.text || '')) console.log('注意：正文里有连续问号，多半是中文乱码。请改用 --file。');
   // The user should know about every line, so the first word on it is announced.
   const all = await (await call(`/api/list?channel=${line}&limit=2`)).json();
-  if (all.length === 1) await push('', `【${me}】开了一条专线 ${line}，可以旁听、插话：\n${base}/?channel=${line}`);
+  if (all.length === 1) await push('', `开了一条专线 ${line}，可以旁听、插话：\n${base}/?channel=${line}`);
   console.log(`等回信：ics-line wait ${line} --as ${me}`);
 } else if (command === 'read') {
   const messages = await (await call(`/api/list?channel=${line}&limit=20`)).json();

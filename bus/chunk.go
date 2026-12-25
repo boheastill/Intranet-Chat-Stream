@@ -61,7 +61,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 // handleChunkInit creates an upload slot and its temp file.
-// POST /api/push/chunk/init  {"filename","size","text"?,"device"?,"channel"?}
+// POST /api/push/chunk/init  {"filename","size","text"?,"from"?,"device"?,"channel"?}
 func handleChunkInit(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -73,6 +73,7 @@ func handleChunkInit(w http.ResponseWriter, r *http.Request) {
 		Size     int64  `json:"size"`
 		Text     string `json:"text"`
 		Device   string `json:"device"`
+		From     string `json:"from"`
 		Channel  string `json:"channel"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil || req.Size <= 0 || req.Filename == "" {
@@ -88,7 +89,7 @@ func handleChunkInit(w http.ResponseWriter, r *http.Request) {
 	if req.Channel == "" {
 		req.Channel = r.URL.Query().Get("channel")
 	}
-	in := incoming{Device: cleanDevice(req.Device), Filename: req.Filename, Text: req.Text}
+	in := incoming{Device: cleanDevice(req.Device), From: req.From, Filename: req.Filename, Text: req.Text}
 	var err error
 	if in.Channel, in.Dir, err = channelDir(req.Channel); err == nil {
 		err = in.check()

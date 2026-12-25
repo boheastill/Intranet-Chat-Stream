@@ -212,6 +212,13 @@ with sync_playwright() as p:
     with pg.expect_download() as dl:
         doc.locator(".file-name").tap(position={"x": 10, "y": 15})
     ck("the file is saved under its real name", dl.value.suggested_filename == long_name, dl.value.suggested_filename)
+    with pg.expect_download() as dl:
+        doc.locator(".file-row .glyph").tap()
+    ck("so does tapping the arrow", dl.value.suggested_filename == long_name)
+    ck("a file looks like a file: icon with its type, tinted bar, arrow", doc.locator(".file-icon").inner_text() == "JSON" and
+       doc.locator(".file-row").evaluate("e => getComputedStyle(e).backgroundColor") != card("code").locator(".bubble-content").evaluate("e => getComputedStyle(e).backgroundColor"))
+    ck("a text has none of that", card("code").locator(".file-icon, .glyph").count() == 0)
+    ck("a link-only message has its own arrow", card("only").locator(".glyph").count() == 1)
     sent = int(ids["doc"].split("_")[0])
     ck("times are Beijing time, also on a phone set to New York",
        doc.locator(".bubble-time").inner_text() == time.strftime("%m-%d %H:%M", time.gmtime(sent + 8 * 3600)), doc.locator(".bubble-time").inner_text())
@@ -233,6 +240,7 @@ with sync_playwright() as p:
     ck("the list never fetches an original", not [u for u in reqs if "/api/download/" in u and ("png" in u or "webp" in u)])
     pg.wait_for_timeout(300)
     ck("no broken picture when there is no preview", card("bad").locator("img").count() == 0 and "broken.webp" in card("bad").inner_text())
+    ck("it looks like any other file then", card("bad").locator(".file-icon").is_visible() and not card("photo").locator(".file-icon").is_visible())
     card("photo").locator("img").tap()
     pg.wait_for_function("() => document.getElementById('lightboxImg').naturalWidth === 1600", timeout=8000)
     ck("tapping it shows the original", pg.locator("#lightbox.show").count() == 1)
